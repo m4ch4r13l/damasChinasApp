@@ -7,15 +7,19 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -174,7 +178,7 @@ fun LobbyChatPreviewCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun RoomChatBottomSheet(
     roomCode: String,
@@ -190,8 +194,9 @@ fun RoomChatBottomSheet(
     val listState = rememberLazyListState()
     var draftText by rememberSaveable(roomCode) { mutableStateOf("") }
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val isImeVisible = WindowInsets.isImeVisible
 
-    LaunchedEffect(messages.size) {
+    LaunchedEffect(messages.size, isImeVisible) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.lastIndex)
         }
@@ -202,6 +207,7 @@ fun RoomChatBottomSheet(
         sheetState = sheetState,
         containerColor = ui.bgCardBottom,
         contentColor = MaterialTheme.colorScheme.onSurface,
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
         dragHandle = {
             BottomSheetDefaults.DragHandle(color = ui.accent.copy(alpha = 0.55f))
         }
@@ -269,13 +275,14 @@ fun RoomChatBottomSheet(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 190.dp, max = 330.dp)
+                    .weight(1f, fill = false)
+                    .heightIn(max = 320.dp)
             ) {
                 if (messages.isEmpty()) {
                     Column(
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .padding(horizontal = 24.dp),
+                            .padding(horizontal = 24.dp, vertical = 28.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -359,24 +366,33 @@ fun RoomChatBottomSheet(
                 OutlinedTextField(
                     value = draftText,
                     onValueChange = { if (it.length <= 240) draftText = it },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = ui.textPrimary),
                     placeholder = {
                         Text(
                             text = "Escribe un mensaje...",
-                            style = MaterialTheme.typography.bodyMedium
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = ui.textSecondary
                         )
                     },
+                    minLines = 1,
                     maxLines = 3,
                     shape = RoundedCornerShape(16.dp),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { submit() }),
                     colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = ui.textPrimary,
+                        unfocusedTextColor = ui.textPrimary,
+                        cursorColor = ui.accentBright,
+                        focusedPlaceholderColor = ui.textSecondary,
+                        unfocusedPlaceholderColor = ui.textSecondary,
                         focusedBorderColor = ui.accentBright,
-                        unfocusedBorderColor = ui.accent.copy(alpha = 0.32f),
+                        unfocusedBorderColor = ui.accent.copy(alpha = 0.35f),
                         focusedContainerColor = ui.bgCardDeep,
                         unfocusedContainerColor = ui.bgCardDeep
                     ),
                     modifier = Modifier
                         .weight(1f)
+                        .heightIn(min = 52.dp)
                         .testTag("room_chat_input")
                 )
 
@@ -384,13 +400,13 @@ fun RoomChatBottomSheet(
                 Surface(
                     shape = CircleShape,
                     color = if (canSend) ui.accent else ui.bgCardElevated,
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier.requiredSize(48.dp)
                 ) {
                     IconButton(
                         onClick = submit,
                         enabled = canSend,
                         modifier = Modifier
-                            .size(48.dp)
+                            .requiredSize(48.dp)
                             .testTag("room_chat_send_button")
                     ) {
                         Icon(

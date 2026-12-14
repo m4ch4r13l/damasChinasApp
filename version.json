@@ -1,5 +1,5 @@
 {
-  "version": "1.1.0",
+  "version": "1.1.1",
   "apkUrl": "https://raw.githubusercontent.com/m4ch4r13l/damasChinasApp/main/DamasChinas.apk",
-  "notas": "Nuevos temas de interfaz, tableros y estilos de fichas."
+  "notas": "Corrección en el cuadro de texto del chat de sala para que el mensaje siempre sea visible al abrir el teclado."
 }
