@@ -29,7 +29,8 @@ class GameSoundEngine(context: Context) {
         MOVE_HOP("sfx_move_hop_v1.wav"),
         CONNECT_ROOM("sfx_connect_room_v1.wav"),
         MATCH_END("sfx_match_end_v1.wav"),
-        VICTORY("sfx_victory_v1.wav")
+        VICTORY("sfx_victory_v1.wav"),
+        CRYSTAL_POP("sfx_crystal_pop_v1.wav")
     }
 
     private val appContext = context.applicationContext
@@ -108,6 +109,16 @@ class GameSoundEngine(context: Context) {
         playInternal(Sfx.MOVE_HOP, gain = 0.88f, rate = 1.08f, forcePlay = true)
     }
 
+    /**
+     * Plays a delicate crystalline chime pop for the secret Easter Egg minigame.
+     * Gently climbs across a pleasant harmonic pitch sequence as pieces are popped.
+     */
+    fun playCrystalPop(comboIndex: Int = 0) {
+        val pentatonicRates = floatArrayOf(1.00f, 1.12f, 1.25f, 1.40f, 1.50f, 1.66f)
+        val rate = pentatonicRates[comboIndex.coerceAtLeast(0) % pentatonicRates.size]
+        playInternal(Sfx.CRYSTAL_POP, gain = 0.78f, rate = rate)
+    }
+
     fun release() {
         if (isReleased.compareAndSet(false, true)) {
             scope.cancel()
@@ -152,6 +163,7 @@ class GameSoundEngine(context: Context) {
                         Sfx.CONNECT_ROOM -> synthConnectChime()
                         Sfx.MATCH_END -> synthMatchEndCadence()
                         Sfx.VICTORY -> synthVictoryFanfare()
+                        Sfx.CRYSTAL_POP -> synthCrystalPop()
                     }
                     writeWavMono16(file, samples)
                 }
@@ -241,6 +253,16 @@ class GameSoundEngine(context: Context) {
                 Note(startSec = 0.28, freq = 783.99, decay = 5.2, amp = 0.24)   // G5 harmony
             )
             return renderNotes(durationSec = 0.85, notes = notes, shimmer = 0.34)
+        }
+
+        /** Delicate crystalline bell/glass pop for the secret minigame (~210ms) */
+        private fun synthCrystalPop(): ShortArray {
+            val notes = listOf(
+                Note(startSec = 0.00, freq = 1174.66, decay = 20.0, amp = 0.44), // D6
+                Note(startSec = 0.012, freq = 1760.00, decay = 18.0, amp = 0.38), // A6
+                Note(startSec = 0.024, freq = 2349.32, decay = 24.0, amp = 0.24)  // D7 sparkle
+            )
+            return renderNotes(durationSec = 0.22, notes = notes, shimmer = 0.42)
         }
 
         private data class Note(

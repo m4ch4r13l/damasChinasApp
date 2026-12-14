@@ -95,6 +95,7 @@ data class DamasUiState(
     val showProfileDialog: Boolean = false,
     val isCloudProfileSynced: Boolean = false,
     val showRulesDialog: Boolean = false,
+    val showEasterEgg: Boolean = false,
     val banner: BannerMessage? = null,
     val availableUpdate: AppUpdateInfo? = null,
     val updateCheckInProgress: Boolean = false,
@@ -362,6 +363,16 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
     fun playVictorySound() = soundEngine.playVictory()
     fun playMatchEndSound() = soundEngine.playMatchEnd()
     fun playVolumePreviewSound() = soundEngine.playVolumePreview()
+    fun playCrystalPopSound(comboIndex: Int) = soundEngine.playCrystalPop(comboIndex)
+
+    fun setShowEasterEgg(show: Boolean) {
+        if (show) {
+            soundEngine.playRoomConnected()
+        } else {
+            soundEngine.playMenuTap()
+        }
+        _uiState.update { it.copy(showEasterEgg = show) }
+    }
 
     // --- Navigation, Profile & General ---
 

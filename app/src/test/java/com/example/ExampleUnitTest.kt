@@ -13,6 +13,8 @@ import com.example.online.OnlineRoom
 import com.example.online.OnlineRoomStatus
 import com.example.online.RoomChatMessage
 import com.example.ui.components.BoardVisualTheme
+import com.example.ui.components.BurstParticleKind
+import com.example.ui.components.EasterEggPhysicsEngine
 import com.example.update.AppUpdateChecker
 import com.google.firebase.Timestamp
 import org.junit.Assert.assertEquals
@@ -318,5 +320,48 @@ class ExampleUnitTest {
         assertTrue("1 human + 1 CPU must finish the match", r2.matchEnded)
         assertEquals("Sofía", r2.winner?.name)
         assertFalse(r2.nextState.board.values.any { it == StarCorner.BOTTOM })
+    }
+
+    @Test
+    fun easterEggPhysicsEngine_simulatesGravityTapBurstsAndGoalCompletion() {
+        val engine = EasterEggPhysicsEngine(totalPieces = 28, targetPops = 20, random = Random(123))
+        engine.initialize(width = 1080f, height = 1920f, density = 2.5f)
+        assertTrue(engine.isInitialized)
+        assertEquals(28, engine.pieces.size)
+        assertFalse(engine.isGoalReached())
+
+        // Step physics with downward + tilted gravity so pieces fall into the playable area
+        repeat(160) {
+            engine.step(
+                dtSec = 1f / 60f,
+                width = 1080f,
+                height = 1920f,
+                topBound = 180f,
+                density = 2.5f,
+                gravityX = 2.5f,
+                gravityY = 9.8f
+            )
+        }
+        assertTrue(
+            "Pieces should stay within horizontal and bottom bounds",
+            engine.pieces.all { p -> p.x >= p.radius - 1f && p.x <= 1080f - p.radius + 1f && p.y <= 1920f - p.radius + 1f }
+        )
+
+        // Tap 20 pieces -> each tap spawns sparkles, petals, and an expanding ring
+        for (i in 0 until 20) {
+            val target = engine.pieces.first { !it.popped }
+            val hit = engine.handleTap(target.x, target.y, density = 2.5f)
+            assertTrue("Expected tap directly on piece $i to register", hit)
+        }
+        assertEquals(20, engine.poppedCount)
+        assertTrue(engine.isGoalReached())
+        assertTrue(engine.particles.any { it.kind == BurstParticleKind.SPARKLE })
+        assertTrue(engine.particles.any { it.kind == BurstParticleKind.PETAL })
+        assertTrue(engine.rings.isNotEmpty())
+
+        // Celebration wave pops remaining pieces into golden dust
+        engine.triggerGoldenCelebrationWave(width = 1080f, height = 1920f, density = 2.5f)
+        assertTrue(engine.pieces.all { it.popped })
+        assertTrue(engine.particles.any { it.kind == BurstParticleKind.GOLD_DUST })
     }
 }

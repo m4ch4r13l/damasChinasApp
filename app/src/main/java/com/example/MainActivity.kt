@@ -26,6 +26,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.online.OnlineTurnWorkScheduler
 import com.example.online.RoomNotificationHelper
 import com.example.ui.components.AppUpdateDialog
+import com.example.ui.components.EasterEggOverlay
 import com.example.ui.components.FloatingStatusBanner
 import com.example.ui.components.RoomChatBottomSheet
 import com.example.ui.components.RulesDialog
@@ -334,7 +335,16 @@ fun DamasChinasApp(
             onSoundVolumeChange = viewModel::setSoundVolume,
             onPreviewSound = viewModel::playVolumePreviewSound,
             onCheckForUpdates = { viewModel.checkForAppUpdates(manual = true) },
+            onUnlockEasterEgg = { viewModel.setShowEasterEgg(true) },
             onDismiss = { viewModel.setShowProfileDialog(false) }
+        )
+    }
+
+    if (state.showEasterEgg) {
+        EasterEggOverlay(
+            onPlayCrystalPop = viewModel::playCrystalPopSound,
+            onPlayCelebration = viewModel::playVictorySound,
+            onDismiss = { viewModel.setShowEasterEgg(false) }
         )
     }
 

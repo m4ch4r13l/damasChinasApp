@@ -1,9 +1,16 @@
 package com.example.ui.screens
 
+import android.os.SystemClock
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,12 +24,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Animation
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Person
@@ -43,10 +52,20 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.delay
 import com.example.BuildConfig
 import com.example.R
 import com.example.game.AnimationSpeed
@@ -99,19 +119,36 @@ fun ProfileCustomizationDialog(
     onSoundVolumeChange: (Float) -> Unit,
     onPreviewSound: () -> Unit,
     onCheckForUpdates: () -> Unit = {},
+    onUnlockEasterEgg: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val ui = DamasTheme.palette
+    val haptic = LocalHapticFeedback.current
+    var versionTapCount by remember { mutableIntStateOf(0) }
+    var lastVersionTapMs by remember { mutableLongStateOf(0L) }
+    var secretHintMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(secretHintMessage) {
+        if (secretHintMessage != null) {
+            delay(1750L)
+            secretHintMessage = null
+        }
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         val shape = RoundedCornerShape(26.dp)
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 20.dp)
                 .widthIn(max = 560.dp)
+        ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
                 .clip(shape)
                 .background(
                     Brush.verticalGradient(listOf(ui.bgCardTop, ui.bgCardBottom))
@@ -547,7 +584,42 @@ fun ProfileCustomizationDialog(
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
+                                val versionInteraction = remember { MutableInteractionSource() }
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(
+                                            interactionSource = versionInteraction,
+                                            indication = null
+                                        ) {
+                                            val now = SystemClock.elapsedRealtime()
+                                            val nextCount = if (now - lastVersionTapMs <= 1_500L) {
+                                                versionTapCount + 1
+                                            } else {
+                                                1
+                                            }
+                                            lastVersionTapMs = now
+                                            if (nextCount >= 7) {
+                                                versionTapCount = 0
+                                                secretHintMessage = null
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onUnlockEasterEgg()
+                                            } else {
+                                                versionTapCount = nextCount
+                                                if (nextCount >= 4) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    val remaining = 7 - nextCount
+                                                    val stepWord = if (remaining == 1) "paso" else "pasos"
+                                                    secretHintMessage = "Estás a $remaining $stepWord de descubrir un secreto..."
+                                                }
+                                            }
+                                        }
+                                        .padding(vertical = 4.dp)
+                                        .testTag("version_easter_egg_trigger"),
+                                    verticalArrangement = Arrangement.Center
+                                ) {
                                     Text(
                                         text = "Versión v${BuildConfig.VERSION_NAME}",
                                         style = MaterialTheme.typography.titleSmall,
@@ -619,6 +691,43 @@ fun ProfileCustomizationDialog(
                     style = MaterialTheme.typography.titleMedium
                 )
             }
+        }
+
+        // Subtle floating developer-style secret countdown pill
+        AnimatedVisibility(
+            visible = secretHintMessage != null,
+            enter = fadeIn() + slideInVertically { it / 2 },
+            exit = fadeOut() + slideOutVertically { it / 2 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 76.dp, start = 20.dp, end = 20.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = Color(0xF018101E),
+                border = BorderStroke(1.2.dp, Color(0xFFF5D287).copy(alpha = 0.78f)),
+                shadowElevation = 10.dp,
+                modifier = Modifier.testTag("easter_egg_countdown_pill")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = Color(0xFFF69EC2),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = secretHintMessage.orEmpty(),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color(0xFFFCF4EA)
+                    )
+                }
+            }
+        }
         }
     }
 }

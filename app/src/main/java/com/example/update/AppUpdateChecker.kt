@@ -132,7 +132,10 @@ object AppUpdateChecker {
 
         var connection: HttpURLConnection? = null
         try {
-            val url = URL(manifestUrl.trim())
+            val baseUrl = manifestUrl.trim()
+            val separator = if ('?' in baseUrl) "&" else "?"
+            val freshUrl = "$baseUrl${separator}t=${System.currentTimeMillis()}"
+            val url = URL(freshUrl)
             connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = CONNECT_TIMEOUT_MS
@@ -140,7 +143,8 @@ object AppUpdateChecker {
                 useCaches = false
                 instanceFollowRedirects = false
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("Cache-Control", "no-cache")
+                setRequestProperty("Cache-Control", "no-cache, no-store, max-age=0")
+                setRequestProperty("Pragma", "no-cache")
             }
 
             val statusCode = connection.responseCode
