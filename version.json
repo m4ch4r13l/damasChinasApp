@@ -1,5 +1,5 @@
 {
-  "version": "1.1.1",
+  "version": "1.1.2",
   "apkUrl": "https://raw.githubusercontent.com/m4ch4r13l/damasChinasApp/main/DamasChinas.apk",
-  "notas": "Corrección en el cuadro de texto del chat de sala para que el mensaje siempre sea visible al abrir el teclado."
+  "notas": "Rendición en partidas de 3+ jugadores (Online, Wi-Fi y Bluetooth): la partida continúa sin el jugador retirado, sus fichas desaparecen y se avisa en el chat."
 }

@@ -42,6 +42,13 @@ sealed interface MultiplayerEvent {
         val actorName: String,
         val isResign: Boolean
     ) : MultiplayerEvent
+    data class ChatMessageReceived(
+        val senderSlot: Int,
+        val senderName: String,
+        val senderCornerId: Int,
+        val senderAvatarId: String,
+        val text: String
+    ) : MultiplayerEvent
     data class StatusBanner(val message: String, val isError: Boolean = false) : MultiplayerEvent
     data class Disconnected(val reason: String) : MultiplayerEvent
 }
@@ -256,6 +263,33 @@ class RoomHostHub(
                     )
                 }
             }
+            is ProtocolMessage.ChatMessage -> {
+                val cleanText = message.text.trim().take(240)
+                if (cleanText.isNotEmpty()) {
+                    val cornerId = stateMutex.withLock {
+                        assignedCorners[client.slot]?.id
+                            ?: activePlayersSnapshot.firstOrNull { it.slot == client.slot }?.corner?.id
+                            ?: message.senderCornerId.coerceIn(0, 5)
+                    }
+                    val trustedChat = ProtocolMessage.ChatMessage(
+                        senderSlot = client.slot,
+                        senderName = client.name,
+                        senderCornerId = cornerId,
+                        senderAvatarId = client.avatarId,
+                        text = cleanText
+                    )
+                    broadcastToAllExcept(trustedChat, excludeSlot = client.slot)
+                    onEvent(
+                        MultiplayerEvent.ChatMessageReceived(
+                            senderSlot = trustedChat.senderSlot,
+                            senderName = trustedChat.senderName,
+                            senderCornerId = trustedChat.senderCornerId,
+                            senderAvatarId = trustedChat.senderAvatarId,
+                            text = trustedChat.text
+                        )
+                    )
+                }
+            }
             else -> Unit
         }
     }
@@ -276,9 +310,19 @@ class RoomHostHub(
         }
         if (removedName != null) {
             if (wasInMatch) {
-                val notice = "$removedName se desconectó de la partida."
-                broadcastToAllExcept(ProtocolMessage.SystemNotice(notice, isFatal = false), excludeSlot = -1)
-                onEvent(MultiplayerEvent.StatusBanner(notice, isError = true))
+                val withdrawMsg = ProtocolMessage.EndMatch(
+                    actorSlot = client.slot,
+                    actorName = removedName,
+                    isResign = true
+                )
+                broadcastToAllExcept(withdrawMsg, excludeSlot = -1)
+                onEvent(
+                    MultiplayerEvent.MatchEnded(
+                        actorSlot = client.slot,
+                        actorName = removedName,
+                        isResign = true
+                    )
+                )
             } else {
                 onEvent(MultiplayerEvent.StatusBanner("$removedName salió de la sala"))
             }
@@ -334,6 +378,21 @@ class RoomHostHub(
                 actorSlot = 0,
                 actorName = hostName,
                 isResign = isResign
+            )
+            broadcastToAllExcept(msg, excludeSlot = -1)
+        }
+    }
+
+    fun broadcastHostChat(cornerId: Int, text: String) {
+        val cleanText = text.trim().take(240)
+        if (cleanText.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            val msg = ProtocolMessage.ChatMessage(
+                senderSlot = 0,
+                senderName = hostName,
+                senderCornerId = cornerId.coerceIn(0, 5),
+                senderAvatarId = hostAvatarId,
+                text = cleanText
             )
             broadcastToAllExcept(msg, excludeSlot = -1)
         }
@@ -539,6 +598,17 @@ class RoomClientSession(
                                 )
                             )
                         }
+                        is ProtocolMessage.ChatMessage -> {
+                            onEvent(
+                                MultiplayerEvent.ChatMessageReceived(
+                                    senderSlot = msg.senderSlot,
+                                    senderName = msg.senderName,
+                                    senderCornerId = msg.senderCornerId,
+                                    senderAvatarId = msg.senderAvatarId,
+                                    text = msg.text
+                                )
+                            )
+                        }
                         is ProtocolMessage.SystemNotice -> {
                             if (msg.isFatal) {
                                 onEvent(MultiplayerEvent.Disconnected(msg.message))
@@ -587,6 +657,22 @@ class RoomClientSession(
                     actorSlot = localSlot,
                     actorName = playerName,
                     isResign = isResign
+                )
+            )
+        }
+    }
+
+    fun sendChatMessage(cornerId: Int, text: String) {
+        val cleanText = text.trim().take(240)
+        if (cleanText.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            sendMessage(
+                ProtocolMessage.ChatMessage(
+                    senderSlot = localSlot,
+                    senderName = playerName,
+                    senderCornerId = cornerId.coerceIn(0, 5),
+                    senderAvatarId = playerAvatarId,
+                    text = cleanText
                 )
             )
         }

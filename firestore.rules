@@ -84,19 +84,13 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
-    function canUpdatePresenceOrReady() {
-      let prev = resource.data;
-      let next = request.resource.data;
-      let uid = request.auth.uid;
-      let changed = next.diff(prev).affectedKeys();
+    function canUpdatePresenceOrReady(prev, next, uid, changed) {
       return uid in prev.memberUids &&
              next.status == prev.status &&
-             next.updatedAt == prev.updatedAt &&
              (
                (
                  (prev.status == 'waiting' || prev.status == 'playing') &&
                  changed.hasOnly(['presence']) &&
-                 'presence' in next &&
                  next.presence is map &&
                  next.presence.size() >= 1 &&
                  next.presence.size() <= 6 &&
@@ -110,7 +104,6 @@ service cloud.firestore {
                (
                  prev.status == 'waiting' &&
                  changed.hasOnly(['readyMap']) &&
-                 'readyMap' in next &&
                  next.readyMap is map &&
                  next.readyMap.size() >= 1 &&
                  next.readyMap.size() <= 6 &&
@@ -124,11 +117,7 @@ service cloud.firestore {
              );
     }
 
-    function canUpdateWaitingRoom() {
-      let prev = resource.data;
-      let next = request.resource.data;
-      let uid = request.auth.uid;
-      let changed = next.diff(prev).affectedKeys();
+    function canUpdateWaitingRoom(prev, next, uid, changed) {
       return next.memberUids is list &&
              next.memberUids.size() >= 1 &&
              next.memberUids.size() <= prev.maxPlayers &&
@@ -162,36 +151,28 @@ service cloud.firestore {
                  prev.memberUids.hasAll(next.memberUids) &&
                  changed.hasOnly(['memberUids', 'players', 'updatedAt'])
                ) ||
-               // Host manages CPU bots
+               // Host manages CPUs, visibility, or color lines
                (
                  uid == prev.hostUid &&
                  next.memberUids == prev.memberUids &&
-                 changed.hasOnly(['players', 'cpuDifficulty', 'updatedAt'])
+                 (
+                   changed.hasOnly(['players', 'cpuDifficulty', 'updatedAt']) ||
+                   (next.players.size() == prev.players.size() && changed.hasOnly(['isPublic', 'updatedAt'])) ||
+                   (next.players.size() == prev.players.size() && changed.hasOnly(['activeCorners', 'players', 'updatedAt']))
+                 )
                ) ||
-               // Host toggles Public / Private room visibility while waiting
+               // Seated guest selects waiting room color
                (
-                 uid == prev.hostUid &&
-                 next.memberUids == prev.memberUids &&
-                 next.players.size() == prev.players.size() &&
-                 changed.hasOnly(['isPublic', 'updatedAt'])
-               ) ||
-               // Host or seated guest selects waiting room color lines / corners
-               (
+                 uid != prev.hostUid &&
                  uid in prev.memberUids &&
                  next.memberUids == prev.memberUids &&
                  next.players.size() == prev.players.size() &&
-                 (
-                   (uid == prev.hostUid && changed.hasOnly(['activeCorners', 'players', 'updatedAt'])) ||
-                   (uid != prev.hostUid && changed.hasOnly(['players', 'updatedAt']))
-                 )
+                 changed.hasOnly(['players', 'updatedAt'])
                )
              );
     }
 
-    function canStartMatch() {
-      let prev = resource.data;
-      let next = request.resource.data;
-      let uid = request.auth.uid;
+    function canStartMatch(prev, next, uid, changed) {
       return uid == prev.hostUid &&
              prev.players.size() >= 2 &&
              next.players is list &&
@@ -209,15 +190,13 @@ service cloud.firestore {
              next.players[next.currentTurnIndex].uid == next.currentTurnUid &&
              next.moveCount == 0 &&
              next.updatedAt is timestamp && next.updatedAt <= request.time &&
-             next.diff(prev).affectedKeys().hasOnly(['status', 'players', 'activeCorners', 'boardState', 'currentTurnIndex', 'currentTurnUid', 'moveCount', 'updatedAt']);
+             changed.hasOnly(['status', 'players', 'activeCorners', 'boardState', 'currentTurnIndex', 'currentTurnUid', 'moveCount', 'updatedAt']);
     }
 
-    function canSubmitMove() {
-      let prev = resource.data;
-      let next = request.resource.data;
-      let uid = request.auth.uid;
+    function canSubmitMove(prev, next, uid, changed) {
       return next.moveCount <= 10000 &&
              uid in prev.memberUids &&
+             (!('surrenderedUids' in prev) || !(uid in prev.surrenderedUids)) &&
              (uid == prev.currentTurnUid || isBotUid(prev.currentTurnUid)) &&
              next.boardState is string &&
              next.boardState.size() == 121 &&
@@ -227,6 +206,7 @@ service cloud.firestore {
              next.currentTurnIndex < prev.players.size() &&
              isValidUid(next.currentTurnUid) &&
              (next.currentTurnUid in prev.memberUids || isBotUid(next.currentTurnUid)) &&
+             (!('surrenderedUids' in prev) || !(next.currentTurnUid in prev.surrenderedUids)) &&
              prev.players[next.currentTurnIndex].uid == next.currentTurnUid &&
              'lastMove' in next &&
              isValidLastMove(next.lastMove) &&
@@ -240,14 +220,48 @@ service cloud.firestore {
                  (!('endReason' in next) || next.endReason == 'normal')
                )
              ) &&
-             next.diff(prev).affectedKeys().hasOnly(['boardState', 'currentTurnIndex', 'currentTurnUid', 'moveCount', 'lastMove', 'status', 'winnerUid', 'winnerName', 'endReason', 'updatedAt']);
+             changed.hasOnly(['boardState', 'currentTurnIndex', 'currentTurnUid', 'moveCount', 'lastMove', 'status', 'winnerUid', 'winnerName', 'endReason', 'updatedAt']);
     }
 
-    function canResignOrTerminate() {
-      let prev = resource.data;
-      let next = request.resource.data;
-      let uid = request.auth.uid;
-      let changed = next.diff(prev).affectedKeys();
+    function isValidSelfSurrenderList(prev, next, uid) {
+      return 'surrenderedUids' in next &&
+             next.surrenderedUids is list &&
+             uid in next.surrenderedUids &&
+             next.surrenderedUids.size() <= prev.memberUids.size() &&
+             (
+               (!('surrenderedUids' in prev) && next.surrenderedUids.size() == 1 && next.surrenderedUids[0] == uid) ||
+               (
+                 'surrenderedUids' in prev &&
+                 prev.surrenderedUids is list &&
+                 !(uid in prev.surrenderedUids) &&
+                 next.surrenderedUids.size() == prev.surrenderedUids.size() + 1 &&
+                 next.surrenderedUids.hasAll(prev.surrenderedUids)
+               )
+             );
+    }
+
+    function canSurrenderAndContinue(prev, next, uid, changed) {
+      return uid in prev.memberUids &&
+             prev.players.size() >= 3 &&
+             isValidSelfSurrenderList(prev, next, uid) &&
+             next.surrenderedUids.size() <= prev.players.size() - 2 &&
+             next.players is list &&
+             next.players.size() == prev.players.size() &&
+             next.boardState is string &&
+             next.boardState.size() == 121 &&
+             next.boardState.matches('^[.0-5]{121}$') &&
+             next.currentTurnIndex is int &&
+             next.currentTurnIndex >= 0 &&
+             next.currentTurnIndex < next.players.size() &&
+             isValidUid(next.currentTurnUid) &&
+             (next.currentTurnUid in prev.memberUids || isBotUid(next.currentTurnUid)) &&
+             !(next.currentTurnUid in next.surrenderedUids) &&
+             next.players[next.currentTurnIndex].uid == next.currentTurnUid &&
+             next.updatedAt is timestamp && next.updatedAt <= request.time &&
+             changed.hasOnly(['players', 'surrenderedUids', 'boardState', 'currentTurnIndex', 'currentTurnUid', 'updatedAt']);
+    }
+
+    function canResignOrTerminate(prev, next, uid, changed) {
       return 'endReason' in next &&
              'endedByUid' in next && next.endedByUid == uid &&
              'endedByName' in next && next.endedByName is string && next.endedByName.size() >= 1 && next.endedByName.size() <= 30 &&
@@ -256,9 +270,14 @@ service cloud.firestore {
                (
                  next.endReason == 'resign' &&
                  uid in prev.memberUids &&
+                 (!('surrenderedUids' in prev) || !(uid in prev.surrenderedUids)) &&
+                 (!('surrenderedUids' in next) || isValidSelfSurrenderList(prev, next, uid)) &&
+                 (!('players' in next) || (next.players is list && next.players.size() == prev.players.size())) &&
+                 (!('boardState' in next) || (next.boardState is string && next.boardState.size() == 121 && next.boardState.matches('^[.0-5]{121}$'))) &&
                  'winnerUid' in next && (next.winnerUid in prev.memberUids || isBotUid(next.winnerUid)) && next.winnerUid != uid &&
+                 (!('surrenderedUids' in prev) || !(next.winnerUid in prev.surrenderedUids)) &&
                  'winnerName' in next && next.winnerName is string && next.winnerName.size() >= 1 && next.winnerName.size() <= 30 &&
-                 changed.hasOnly(['status', 'winnerUid', 'winnerName', 'endReason', 'endedByUid', 'endedByName', 'updatedAt'])
+                 changed.hasOnly(['status', 'players', 'surrenderedUids', 'boardState', 'winnerUid', 'winnerName', 'endReason', 'endedByUid', 'endedByName', 'updatedAt'])
                ) ||
                (
                  next.endReason == 'terminated' &&
@@ -267,6 +286,26 @@ service cloud.firestore {
                  !('winnerName' in next) &&
                  changed.hasOnly(['status', 'endReason', 'endedByUid', 'endedByName', 'updatedAt'])
                )
+             );
+    }
+
+    function canUpdateRoom(roomCode) {
+      let prev = resource.data;
+      let next = request.resource.data;
+      let uid = request.auth.uid;
+      let changed = next.diff(prev).affectedKeys();
+      return isValidRoomCode(roomCode) &&
+             next.roomCode == prev.roomCode &&
+             next.hostUid == prev.hostUid &&
+             next.maxPlayers == prev.maxPlayers &&
+             next.createdAt == prev.createdAt &&
+             (
+               (next.updatedAt == prev.updatedAt && canUpdatePresenceOrReady(prev, next, uid, changed)) ||
+               (prev.status == 'playing' && next.moveCount == prev.moveCount + 1 && canSubmitMove(prev, next, uid, changed)) ||
+               (prev.status == 'waiting' && next.status == 'waiting' && canUpdateWaitingRoom(prev, next, uid, changed)) ||
+               (prev.status == 'waiting' && next.status == 'playing' && canStartMatch(prev, next, uid, changed)) ||
+               (prev.status == 'playing' && next.status == 'finished' && next.moveCount == prev.moveCount && canResignOrTerminate(prev, next, uid, changed)) ||
+               (prev.status == 'playing' && next.status == 'playing' && next.moveCount == prev.moveCount && next.updatedAt != prev.updatedAt && canSurrenderAndContinue(prev, next, uid, changed))
              );
     }
 
@@ -305,61 +344,7 @@ service cloud.firestore {
                        isValidRoomCode(roomCode) &&
                        isValidCreateRoom(roomCode);
 
-      // Lean per-action update rules with cheap scalar guards BEFORE any diff() call
-      // 1. Active turn move submission (human or any seated member executing a CPU turn — including winning moves)
-      allow update: if isSignedIn() &&
-                       isValidRoomCode(roomCode) &&
-                       resource.data.status == 'playing' &&
-                       request.resource.data.moveCount == resource.data.moveCount + 1 &&
-                       request.resource.data.roomCode == resource.data.roomCode &&
-                       request.resource.data.hostUid == resource.data.hostUid &&
-                       request.resource.data.maxPlayers == resource.data.maxPlayers &&
-                       request.resource.data.createdAt == resource.data.createdAt &&
-                       canSubmitMove();
-
-      // 2. Own presence heartbeat or waiting-room ready toggle (updatedAt strictly unchanged)
-      allow update: if isSignedIn() &&
-                       isValidRoomCode(roomCode) &&
-                       request.resource.data.updatedAt == resource.data.updatedAt &&
-                       request.resource.data.roomCode == resource.data.roomCode &&
-                       request.resource.data.hostUid == resource.data.hostUid &&
-                       request.resource.data.maxPlayers == resource.data.maxPlayers &&
-                       request.resource.data.createdAt == resource.data.createdAt &&
-                       canUpdatePresenceOrReady();
-
-      // 3. Waiting room mutations (join, leave, manage CPUs, select colors)
-      allow update: if isSignedIn() &&
-                       isValidRoomCode(roomCode) &&
-                       resource.data.status == 'waiting' &&
-                       request.resource.data.status == 'waiting' &&
-                       request.resource.data.roomCode == resource.data.roomCode &&
-                       request.resource.data.hostUid == resource.data.hostUid &&
-                       request.resource.data.maxPlayers == resource.data.maxPlayers &&
-                       request.resource.data.createdAt == resource.data.createdAt &&
-                       canUpdateWaitingRoom();
-
-      // 4. Host starts the match
-      allow update: if isSignedIn() &&
-                       isValidRoomCode(roomCode) &&
-                       resource.data.status == 'waiting' &&
-                       request.resource.data.status == 'playing' &&
-                       request.resource.data.roomCode == resource.data.roomCode &&
-                       request.resource.data.hostUid == resource.data.hostUid &&
-                       request.resource.data.maxPlayers == resource.data.maxPlayers &&
-                       request.resource.data.createdAt == resource.data.createdAt &&
-                       canStartMatch();
-
-      // 5. Resign or host-terminate an active match
-      allow update: if isSignedIn() &&
-                       isValidRoomCode(roomCode) &&
-                       resource.data.status == 'playing' &&
-                       request.resource.data.status == 'finished' &&
-                       request.resource.data.moveCount == resource.data.moveCount &&
-                       request.resource.data.roomCode == resource.data.roomCode &&
-                       request.resource.data.hostUid == resource.data.hostUid &&
-                       request.resource.data.maxPlayers == resource.data.maxPlayers &&
-                       request.resource.data.createdAt == resource.data.createdAt &&
-                       canResignOrTerminate();
+      allow update: if isSignedIn() && canUpdateRoom(roomCode);
 
       allow delete: if isSignedIn() &&
                        isValidRoomCode(roomCode) &&

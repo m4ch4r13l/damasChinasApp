@@ -77,6 +77,7 @@ object ChineseCheckersEngine {
      */
     fun getValidMoves(state: GameState, from: HexCoord): Map<HexCoord, List<HexCoord>> {
         if (state.winner != null) return emptyMap()
+        if (state.currentPlayer.isSurrendered) return emptyMap()
         val owner = state.board[from] ?: return emptyMap()
         if (owner != state.currentPlayer.corner) return emptyMap()
         return computeMovesFromBoard(state.board, from)
@@ -166,7 +167,7 @@ object ChineseCheckersEngine {
         val nextTurnIndex = if (hasWon) {
             state.currentTurnIndex
         } else {
-            (state.currentTurnIndex + 1) % state.players.size
+            nextActiveTurnIndex(state.players, state.currentTurnIndex)
         }
 
         return state.copy(
@@ -175,6 +176,74 @@ object ChineseCheckersEngine {
             winner = if (hasWon) activePlayer else null,
             moveCount = state.moveCount + 1,
             lastMove = move
+        )
+    }
+
+    data class SurrenderResult(
+        val nextState: GameState,
+        val surrenderedPlayer: PlayerInfo,
+        val matchEnded: Boolean,
+        val winner: PlayerInfo?
+    )
+
+    fun nextActiveTurnIndex(players: List<PlayerInfo>, fromIndex: Int): Int {
+        if (players.isEmpty()) return 0
+        for (step in 1..players.size) {
+            val idx = (fromIndex + step) % players.size
+            if (!players[idx].isSurrendered) return idx
+        }
+        return fromIndex.coerceIn(0, players.lastIndex)
+    }
+
+    /**
+     * Marks [playerSlot] as surrendered, removes all of their marbles from the board,
+     * and either continues the match with remaining active players or concludes it
+     * when at most 1 active human remains (including 1 human vs CPU).
+     */
+    fun applySurrender(state: GameState, playerSlot: Int): SurrenderResult? {
+        if (state.winner != null) return null
+        val targetIndex = state.players.indexOfFirst { it.slot == playerSlot }
+        if (targetIndex < 0) return null
+        val target = state.players[targetIndex]
+        if (target.isSurrendered) return null
+
+        val surrenderedPlayer = target.copy(isSurrendered = true)
+        val nextPlayers = state.players.toMutableList().apply {
+            this[targetIndex] = surrenderedPlayer
+        }
+        val nextBoard = state.board.filterValues { it != target.corner }
+
+        val activeHumans = nextPlayers.filter { !it.isSurrendered && !it.isBot }
+        val activeBots = nextPlayers.filter { !it.isSurrendered && it.isBot }
+
+        val winner: PlayerInfo? = when {
+            activeHumans.size == 1 -> activeHumans.first()
+            activeHumans.isEmpty() -> activeBots.maxByOrNull { bot ->
+                progressCount(state, bot.corner)
+            } ?: activeBots.firstOrNull()
+            else -> null
+        }
+        val matchEnded = winner != null || (activeHumans.isEmpty() && activeBots.isEmpty())
+
+        val nextTurnIndex = if (matchEnded) {
+            state.currentTurnIndex.coerceIn(0, nextPlayers.lastIndex)
+        } else if (state.currentTurnIndex == targetIndex || nextPlayers[state.currentTurnIndex].isSurrendered) {
+            nextActiveTurnIndex(nextPlayers, targetIndex)
+        } else {
+            state.currentTurnIndex
+        }
+
+        val nextState = state.copy(
+            board = nextBoard,
+            players = nextPlayers,
+            currentTurnIndex = nextTurnIndex,
+            winner = winner
+        )
+        return SurrenderResult(
+            nextState = nextState,
+            surrenderedPlayer = surrenderedPlayer,
+            matchEnded = matchEnded,
+            winner = winner
         )
     }
 

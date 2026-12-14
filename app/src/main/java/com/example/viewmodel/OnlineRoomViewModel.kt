@@ -151,6 +151,8 @@ class OnlineRoomViewModel(
     private val turnBaselines = mutableMapOf<String, TurnBaseline>()
     private var chatBaselineRoomCode: String? = null
     private val knownChatMessageIds = mutableSetOf<String>()
+    private var surrenderedBaselineRoomCode: String? = null
+    private val knownSurrenderedUids = mutableSetOf<String>()
 
     val myRoomsState: StateFlow<OnlineListUiState> = repository.observeMyRooms(currentUserId)
         .map<List<OnlineRoom>, OnlineListUiState> { rooms ->
@@ -321,7 +323,7 @@ class OnlineRoomViewModel(
     }
 
     private fun maybeScheduleBackgroundBotTurn(room: OnlineRoom) {
-        if (currentUserId !in room.memberUids || !room.isCurrentTurnBot) return
+        if (currentUserId !in room.memberUids || room.isMemberSurrendered(currentUserId) || !room.isCurrentTurnBot) return
         val key = "${room.roomCode}:${room.moveCount}:${room.currentTurnUid}"
         if (backgroundBotJobs[room.roomCode]?.isActive == true) return
         val delayMs = computeBotFailoverDelayMs(room, isInsideActiveRoom = false)
@@ -333,6 +335,7 @@ class OnlineRoomViewModel(
                 latest.parsedStatus != OnlineRoomStatus.PLAYING ||
                 latest.moveCount != room.moveCount ||
                 latest.currentTurnUid != room.currentTurnUid ||
+                latest.isMemberSurrendered(currentUserId) ||
                 !latest.isCurrentTurnBot
             ) {
                 return@launch
@@ -479,6 +482,8 @@ class OnlineRoomViewModel(
             cancelOnlineBotTurn()
             activeRoomCodeFlow.value = null
             lastObservedMoveCount = -1L
+            surrenderedBaselineRoomCode = null
+            knownSurrenderedUids.clear()
             _uiState.update {
                 it.copy(
                     activeRoomCode = null,
@@ -495,8 +500,29 @@ class OnlineRoomViewModel(
         if (room == null) {
             stopPresenceHeartbeat()
             cancelOnlineBotTurn()
+            surrenderedBaselineRoomCode = null
+            knownSurrenderedUids.clear()
             _uiState.update { it.copy(activeRoom = null) }
             return
+        }
+
+        if (surrenderedBaselineRoomCode != room.roomCode) {
+            surrenderedBaselineRoomCode = room.roomCode
+            knownSurrenderedUids.clear()
+            knownSurrenderedUids.addAll(room.surrenderedUids)
+        } else {
+            val newlySurrendered = room.surrenderedUids.filter { knownSurrenderedUids.add(it) }
+            if (room.parsedStatus == OnlineRoomStatus.PLAYING && newlySurrendered.isNotEmpty()) {
+                val otherUid = newlySurrendered.lastOrNull { it != currentUserId }
+                if (otherUid != null) {
+                    val quitterName = room.parsedPlayers
+                        .firstOrNull { it.uid == otherUid }
+                        ?.name
+                        ?.ifBlank { "Un jugador" }
+                        ?: "Un jugador"
+                    showBanner("$quitterName se rindió y se retiró de la partida.")
+                }
+            }
         }
 
         evaluateHostedWaitingRoom(room)
@@ -527,10 +553,12 @@ class OnlineRoomViewModel(
 
         val myPlayerRecord = room.parsedPlayers.firstOrNull { it.uid == currentUserId }
         val myCorner = myPlayerRecord?.let { StarCorner.fromId(it.cornerId.toInt()) }
+        val isLocalSurrendered = room.isMemberSurrendered(currentUserId)
 
         _uiState.update { state ->
             val keepSelected = if (
                 room.parsedStatus == OnlineRoomStatus.PLAYING &&
+                !isLocalSurrendered &&
                 gameState != null &&
                 gameState.winner == null &&
                 myCorner != null &&
@@ -1028,6 +1056,7 @@ class OnlineRoomViewModel(
             room == null ||
             room.parsedStatus != OnlineRoomStatus.PLAYING ||
             currentUserId !in room.memberUids ||
+            room.isMemberSurrendered(currentUserId) ||
             !room.isCurrentTurnBot
         ) {
             cancelOnlineBotTurn()
@@ -1057,6 +1086,7 @@ class OnlineRoomViewModel(
                 latestRoom.moveCount != room.moveCount ||
                 latestRoom.currentTurnUid != room.currentTurnUid ||
                 latestRoom.parsedStatus != OnlineRoomStatus.PLAYING ||
+                latestRoom.isMemberSurrendered(currentUserId) ||
                 !latestRoom.isCurrentTurnBot
             ) {
                 return@launch
@@ -1125,13 +1155,18 @@ class OnlineRoomViewModel(
     fun surrenderActiveMatch() {
         val room = _uiState.value.activeRoom ?: return
         if (_uiState.value.isBusy || room.parsedStatus != OnlineRoomStatus.PLAYING) return
+        if (room.isMemberSurrendered(currentUserId)) return
         _uiState.update { it.copy(isBusy = true, selectedHole = null, validMoves = emptyMap()) }
         viewModelScope.launch {
             val result = repository.resignMatch(room)
             _uiState.update { it.copy(isBusy = false) }
             result.fold(
-                onSuccess = {
-                    showBanner("Te rendiste. La partida quedó finalizada.")
+                onSuccess = { outcome ->
+                    if (outcome.matchEnded) {
+                        showBanner("Te rendiste. La partida quedó finalizada.")
+                    } else {
+                        showBanner("Te rendiste y te retiraste. La partida continúa con los demás jugadores.")
+                    }
                 },
                 onFailure = { error ->
                     showBanner(
@@ -1196,6 +1231,7 @@ class OnlineRoomViewModel(
         val room = ui.activeRoom ?: return
         if (ui.isSubmittingMove) return
         if (room.parsedStatus != OnlineRoomStatus.PLAYING) return
+        if (room.isMemberSurrendered(currentUserId)) return
 
         val game = room.toGameState() ?: return
         if (game.winner != null) return

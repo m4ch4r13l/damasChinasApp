@@ -55,11 +55,13 @@ data class OnlinePlayerRecord(
     val cornerId: Long = 0L,
     val host: Boolean = false,
     val avatarId: String = "",
-    val bot: Boolean = false
+    val bot: Boolean = false,
+    val surrendered: Boolean = false
 ) {
     fun toPlayerInfo(
         isOnline: Boolean? = null,
-        isReady: Boolean? = null
+        isReady: Boolean? = null,
+        surrenderedOverride: Boolean = surrendered
     ): PlayerInfo = PlayerInfo(
         slot = slot.toInt(),
         name = name.ifBlank { if (bot) "CPU ${slot + 1}" else "Jugador ${slot + 1}" },
@@ -67,8 +69,9 @@ data class OnlinePlayerRecord(
         isHost = host,
         isBot = bot,
         avatarId = if (bot) "" else avatarId,
-        isOnline = if (bot) null else isOnline,
-        isReady = if (bot) null else isReady
+        isOnline = if (bot || surrenderedOverride) null else isOnline,
+        isReady = if (bot) null else isReady,
+        isSurrendered = surrenderedOverride
     )
 
     fun toFirestoreMap(): Map<String, Any> = buildMap {
@@ -79,6 +82,7 @@ data class OnlinePlayerRecord(
         put("host", host)
         if (!bot && avatarId.isNotBlank()) put("avatarId", avatarId.take(24))
         if (bot) put("bot", true)
+        if (surrendered) put("surrendered", true)
     }
 
     companion object {
@@ -89,7 +93,8 @@ data class OnlinePlayerRecord(
             cornerId = (map["cornerId"] as? Number)?.toLong() ?: 0L,
             host = map["host"] as? Boolean ?: false,
             avatarId = map["avatarId"] as? String ?: "",
-            bot = map["bot"] as? Boolean ?: false
+            bot = map["bot"] as? Boolean ?: false,
+            surrendered = map["surrendered"] as? Boolean ?: false
         )
     }
 }
@@ -107,6 +112,7 @@ data class OnlineRoom(
     val maxPlayers: Long = 2L,
     val memberUids: List<String> = emptyList(),
     val players: List<Map<String, Any?>> = emptyList(),
+    val surrenderedUids: List<String> = emptyList(),
     val cpuDifficulty: String = CpuDifficulty.MEDIUM.wireValue,
     val activeCorners: List<Long> = emptyList(),
     val boardState: String = "",
@@ -177,6 +183,12 @@ data class OnlineRoom(
     val humanPlayers: List<OnlinePlayerRecord>
         get() = parsedPlayers.filter { !it.bot }
 
+    fun isMemberSurrendered(uid: String): Boolean =
+        uid in surrenderedUids || parsedPlayers.any { it.uid == uid && it.surrendered }
+
+    val activeHumanCount: Int
+        get() = parsedPlayers.count { !it.bot && !it.surrendered && it.uid !in surrenderedUids }
+
     val botCount: Int
         get() = botPlayers.size
 
@@ -238,8 +250,10 @@ data class OnlineRoom(
         if (records.size < 2 || boardState.length != 121) return null
         val trackPresence = parsedStatus != OnlineRoomStatus.FINISHED
         val playerInfos = records.map { rec ->
+            val hasSurrendered = rec.surrendered || rec.uid in surrenderedUids
             rec.toPlayerInfo(
-                isOnline = if (trackPresence && !rec.bot) isMemberOnline(rec.uid, nowMs, selfActiveUid) else null
+                isOnline = if (trackPresence && !rec.bot && !hasSurrendered) isMemberOnline(rec.uid, nowMs, selfActiveUid) else null,
+                surrenderedOverride = hasSurrendered
             )
         }
         val board = ChineseCheckersEngine.decodeBoardState(boardState)

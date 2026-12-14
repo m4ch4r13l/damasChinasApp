@@ -68,6 +68,7 @@ class OnlineTurnSyncWorker(
         while (
             current.parsedStatus == OnlineRoomStatus.PLAYING &&
             current.isCurrentTurnBot &&
+            !current.isMemberSurrendered(uid) &&
             botSteps < MAX_CONSECUTIVE_BOT_STEPS
         ) {
             val advanced = repository.tryAdvanceSingleBotTurn(current).getOrNull() ?: break

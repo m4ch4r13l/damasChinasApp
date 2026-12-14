@@ -262,4 +262,61 @@ class ExampleUnitTest {
         assertFalse(AppUpdateChecker.isAllowedUpdateUrl("https://evil.example.com/DamasChinas.apk"))
         assertFalse(AppUpdateChecker.isAllowedUpdateUrl("javascript:alert(1)"))
     }
+
+    @Test
+    fun multiPlayerSurrender_removesMarblesSkipsTurnAndEndsOnlyWhenOneHumanRemains() {
+        // 3 humans: first surrender continues, second surrender crowns the last remaining human
+        val threeHumans = listOf(
+            PlayerInfo(slot = 0, name = "Ana", corner = StarCorner.BOTTOM, isHost = true, isBot = false),
+            PlayerInfo(slot = 1, name = "Luis", corner = StarCorner.TOP_RIGHT, isHost = false, isBot = false),
+            PlayerInfo(slot = 2, name = "Sofía", corner = StarCorner.TOP_LEFT, isHost = false, isBot = false)
+        )
+        val initial3 = ChineseCheckersEngine.createInitialState(threeHumans)
+        val firstResign = ChineseCheckersEngine.applySurrender(initial3, playerSlot = 0)
+        assertNotNull(firstResign)
+        assertFalse("Match should continue when 2 humans remain", firstResign!!.matchEnded)
+        assertEquals(null, firstResign.winner)
+        assertTrue(firstResign.nextState.players.first { it.slot == 0 }.isSurrendered)
+        assertFalse(
+            "Surrendered player's marbles must disappear from board",
+            firstResign.nextState.board.values.any { it == StarCorner.BOTTOM }
+        )
+        assertEquals(1, firstResign.nextState.currentPlayer.slot)
+
+        // Luis moves -> turn must go to Sofía, and after Sofía moves -> turn must skip Ana back to Luis
+        val luisMove = ChineseCheckersBot.chooseBestMove(firstResign.nextState, CpuDifficulty.EASY, Random(7))!!
+        val afterLuis = ChineseCheckersEngine.applyMove(firstResign.nextState, luisMove.from, luisMove.to, luisMove.path)!!
+        assertEquals(2, afterLuis.currentPlayer.slot)
+        val sofiaMove = ChineseCheckersBot.chooseBestMove(afterLuis, CpuDifficulty.EASY, Random(9))!!
+        val afterSofia = ChineseCheckersEngine.applyMove(afterLuis, sofiaMove.from, sofiaMove.to, sofiaMove.path)!!
+        assertEquals("Turn must skip surrendered slot 0", 1, afterSofia.currentPlayer.slot)
+
+        // Luis surrenders -> only Sofía remains -> match ends with Sofía as winner
+        val secondResign = ChineseCheckersEngine.applySurrender(afterSofia, playerSlot = 1)!!
+        assertTrue(secondResign.matchEnded)
+        assertEquals("Sofía", secondResign.winner?.name)
+        assertFalse(secondResign.nextState.board.values.any { it == StarCorner.TOP_RIGHT })
+    }
+
+    @Test
+    fun multiPlayerSurrender_withCpu_awardsVictoryToFinalRemainingHuman() {
+        // 3 humans + 1 CPU: 1st human surrenders -> continues; 2nd human surrenders -> 1 human + CPU remain -> human wins
+        val players = listOf(
+            PlayerInfo(slot = 0, name = "Ana", corner = StarCorner.BOTTOM, isHost = true, isBot = false),
+            PlayerInfo(slot = 1, name = "Luis", corner = StarCorner.TOP_RIGHT, isHost = false, isBot = false),
+            PlayerInfo(slot = 2, name = "Sofía", corner = StarCorner.TOP, isHost = false, isBot = false),
+            PlayerInfo(slot = 3, name = "CPU 1", corner = StarCorner.BOTTOM_LEFT, isHost = false, isBot = true)
+        )
+        val initial = ChineseCheckersEngine.createInitialState(players)
+
+        val r1 = ChineseCheckersEngine.applySurrender(initial, playerSlot = 1)!!
+        assertFalse("2 humans + 1 CPU should keep playing", r1.matchEnded)
+        assertEquals(null, r1.winner)
+        assertFalse(r1.nextState.board.values.any { it == StarCorner.TOP_RIGHT })
+
+        val r2 = ChineseCheckersEngine.applySurrender(r1.nextState, playerSlot = 0)!!
+        assertTrue("1 human + 1 CPU must finish the match", r2.matchEnded)
+        assertEquals("Sofía", r2.winner?.name)
+        assertFalse(r2.nextState.board.values.any { it == StarCorner.BOTTOM })
+    }
 }

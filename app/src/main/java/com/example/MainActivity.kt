@@ -27,6 +27,7 @@ import com.example.online.OnlineTurnWorkScheduler
 import com.example.online.RoomNotificationHelper
 import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.FloatingStatusBanner
+import com.example.ui.components.RoomChatBottomSheet
 import com.example.ui.components.RulesDialog
 import com.example.ui.components.tabletopBackdrop
 import com.example.ui.screens.BluetoothLobbyScreen
@@ -39,6 +40,7 @@ import com.example.ui.screens.WifiLobbyScreen
 import com.example.ui.theme.DamasChinasTheme
 import com.example.viewmodel.AppScreen
 import com.example.viewmodel.DamasViewModel
+import com.example.viewmodel.SessionMode
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 
@@ -287,7 +289,13 @@ fun DamasChinasApp(
                     onToggleSound = { viewModel.setSoundEnabled(!state.soundEnabled) },
                     onOpenSettings = { viewModel.setShowProfileDialog(true) },
                     onHopLanded = viewModel::playPieceHopSound,
-                    onAnimationFinished = viewModel::onBoardAnimationFinished
+                    onAnimationFinished = viewModel::onBoardAnimationFinished,
+                    showChatAction = state.sessionMode != SessionMode.LOCAL,
+                    unreadChatCount = state.unreadChatCount,
+                    onOpenChat = {
+                        viewModel.playMenuSound()
+                        viewModel.setChatOpen(true)
+                    }
                 )
             }
 
@@ -332,6 +340,30 @@ fun DamasChinasApp(
 
     if (state.showRulesDialog) {
         RulesDialog(onDismiss = { viewModel.setShowRules(false) })
+    }
+
+    val activeNetworkGame = state.gameState
+    if (
+        state.screen == AppScreen.GAME &&
+        state.isChatOpen &&
+        state.sessionMode != SessionMode.LOCAL &&
+        activeNetworkGame != null
+    ) {
+        val transportLabel = when (state.sessionMode) {
+            SessionMode.WIFI_HOST, SessionMode.WIFI_CLIENT -> "Wi-Fi"
+            SessionMode.BT_HOST, SessionMode.BT_CLIENT -> "Bluetooth"
+            else -> "Sala"
+        }
+        val activeHumans = activeNetworkGame.players.count { !it.isBot && !it.isSurrendered }
+        RoomChatBottomSheet(
+            roomCode = transportLabel,
+            currentUserId = "slot_${state.localSlot}",
+            messages = state.roomChatMessages,
+            isSending = false,
+            onlineCount = activeHumans,
+            onSendMessage = viewModel::sendNetworkChatMessage,
+            onDismiss = { viewModel.setChatOpen(false) }
+        )
     }
 
     state.availableUpdate?.let { updateInfo ->

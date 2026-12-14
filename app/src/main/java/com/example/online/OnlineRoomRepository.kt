@@ -707,7 +707,7 @@ class OnlineRoomRepository(
             return Result.success(null)
         }
         val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() } ?: return Result.success(null)
-        if (uid !in room.memberUids) return Result.success(null)
+        if (uid !in room.memberUids || room.isMemberSurrendered(uid)) return Result.success(null)
 
         val gameState = room.toGameState() ?: return Result.success(null)
         if (gameState.winner != null || !gameState.currentPlayer.isBot) return Result.success(null)
@@ -741,46 +741,123 @@ class OnlineRoomRepository(
         }
     }
 
+    data class OnlineResignOutcome(
+        val matchEnded: Boolean,
+        val winnerName: String?,
+        val surrenderedPlayerName: String
+    )
+
     /**
-     * Resigns an active match on behalf of the current signed-in member.
-     * Awards victory to the opponent (or leading opponent in 3-6p matches) and closes the room.
+     * Surrenders on behalf of the current signed-in member inside an active match:
+     * - Removes all of their marbles from the board and marks them surrendered.
+     * - If 2+ active humans still remain, the match continues cleanly (advancing turn if needed).
+     * - If <= 1 active human remains (including 1 human + CPUs), finishes the match and awards victory
+     *   to the last remaining human (or leading CPU if no humans remain).
+     * - Posts a surrender notice into the room chat so everyone sees who withdrew.
      */
-    suspend fun resignMatch(room: OnlineRoom): Result<Unit> {
+    suspend fun resignMatch(room: OnlineRoom): Result<OnlineResignOutcome> {
         val code = room.roomCode
         val path = "$COLLECTION_ONLINE_ROOMS/$code"
         return try {
             val uid = requireUserId()
             check(room.parsedStatus == OnlineRoomStatus.PLAYING) { "La partida ya terminó." }
             check(uid in room.memberUids) { "No perteneces a esta sala." }
+            check(!room.isMemberSurrendered(uid)) { "Ya te rendiste en esta partida." }
 
-            val records = room.parsedPlayers
-            val me = records.firstOrNull { it.uid == uid }
-                ?: return Result.failure(IllegalStateException("No se encontró tu jugador en la sala."))
-            val opponents = records.filter { it.uid != uid }
-            if (opponents.isEmpty()) {
-                return Result.failure(IllegalStateException("No hay rival disponible para declarar ganador."))
+            val docRef = db.collection(COLLECTION_ONLINE_ROOMS).document(code)
+            var chatAuthorName = "Jugador"
+            var chatAuthorCornerId = 0
+            var chatAuthorAvatarId = ""
+
+            val outcome = db.runTransaction { transaction ->
+                val liveSnap = transaction.get(docRef)
+                val liveRoom = liveSnap.toObject(
+                    OnlineRoom::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: throw IllegalStateException("No se encontró la sala.")
+
+                check(liveRoom.parsedStatus == OnlineRoomStatus.PLAYING) { "La partida ya terminó." }
+                check(uid in liveRoom.memberUids) { "No perteneces a esta sala." }
+                check(!liveRoom.isMemberSurrendered(uid)) { "Ya te rendiste en esta partida." }
+
+                val records = liveRoom.parsedPlayers
+                val me = records.firstOrNull { it.uid == uid }
+                    ?: throw IllegalStateException("No se encontró tu jugador en la sala.")
+                chatAuthorName = me.name.take(18).ifBlank { "Jugador" }
+                chatAuthorCornerId = me.cornerId.toInt()
+                chatAuthorAvatarId = me.avatarId
+
+                val liveGameState = liveRoom.toGameState()
+                    ?: throw IllegalStateException("No se pudo leer el estado del tablero.")
+                val surrenderResult = ChineseCheckersEngine.applySurrender(
+                    state = liveGameState,
+                    playerSlot = me.slot.toInt()
+                ) ?: throw IllegalStateException("No se pudo registrar la rendición.")
+
+                val updatedRecords = records.map { rec ->
+                    if (rec.uid == uid) rec.copy(surrendered = true) else rec
+                }
+                val nextSurrenderedUids = (liveRoom.surrenderedUids + uid).distinct()
+                val nextEncodedBoard = ChineseCheckersEngine.encodeBoardState(surrenderResult.nextState.board)
+
+                if (surrenderResult.matchEnded) {
+                    val winnerInfo = surrenderResult.winner
+                    val winnerRecord = winnerInfo?.let { w ->
+                        updatedRecords.firstOrNull { it.slot.toInt() == w.slot }
+                    } ?: updatedRecords.firstOrNull { it.uid != uid && !it.surrendered }
+                        ?: throw IllegalStateException("No hay rival disponible para declarar ganador.")
+
+                    val payload = mapOf(
+                        "status" to OnlineRoomStatus.FINISHED.wireValue,
+                        "players" to updatedRecords.map { it.toFirestoreMap() },
+                        "surrenderedUids" to nextSurrenderedUids,
+                        "boardState" to nextEncodedBoard,
+                        "winnerUid" to winnerRecord.uid,
+                        "winnerName" to winnerRecord.name.take(30).ifBlank { "Ganador" },
+                        "endReason" to "resign",
+                        "endedByUid" to uid,
+                        "endedByName" to me.name.take(30).ifBlank { "Jugador" },
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    transaction.update(docRef, payload)
+                    OnlineResignOutcome(
+                        matchEnded = true,
+                        winnerName = winnerRecord.name.take(30).ifBlank { "Ganador" },
+                        surrenderedPlayerName = chatAuthorName
+                    )
+                } else {
+                    val nextTurnIdx = surrenderResult.nextState.currentTurnIndex.coerceIn(0, updatedRecords.lastIndex)
+                    val nextTurnUid = updatedRecords[nextTurnIdx].uid
+                    val payload = mapOf(
+                        "players" to updatedRecords.map { it.toFirestoreMap() },
+                        "surrenderedUids" to nextSurrenderedUids,
+                        "boardState" to nextEncodedBoard,
+                        "currentTurnIndex" to nextTurnIdx.toLong(),
+                        "currentTurnUid" to nextTurnUid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    transaction.update(docRef, payload)
+                    OnlineResignOutcome(
+                        matchEnded = false,
+                        winnerName = null,
+                        surrenderedPlayerName = chatAuthorName
+                    )
+                }
+            }.await()
+
+            // Post automatic surrender notice in room chat (best-effort; never fails the surrender itself)
+            val chatNotice = "🏳️ $chatAuthorName se rindió y se retiró de la partida."
+            runCatching {
+                sendChatMessage(
+                    roomCode = code,
+                    text = chatNotice,
+                    senderName = chatAuthorName,
+                    senderCornerId = chatAuthorCornerId,
+                    senderAvatarId = chatAuthorAvatarId
+                )
             }
 
-            val gameState = room.toGameState()
-            val winnerRecord = if (opponents.size == 1 || gameState == null) {
-                opponents.first()
-            } else {
-                opponents.maxByOrNull { opp ->
-                    ChineseCheckersEngine.progressCount(gameState, StarCorner.fromId(opp.cornerId.toInt()))
-                } ?: opponents.first()
-            }
-
-            val payload = mapOf(
-                "status" to OnlineRoomStatus.FINISHED.wireValue,
-                "winnerUid" to winnerRecord.uid,
-                "winnerName" to winnerRecord.name.take(30).ifBlank { "Ganador" },
-                "endReason" to "resign",
-                "endedByUid" to uid,
-                "endedByName" to me.name.take(30).ifBlank { "Jugador" },
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            db.collection(COLLECTION_ONLINE_ROOMS).document(code).update(payload).await()
-            Result.success(Unit)
+            Result.success(outcome)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

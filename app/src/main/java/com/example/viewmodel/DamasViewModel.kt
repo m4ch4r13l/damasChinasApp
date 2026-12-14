@@ -29,6 +29,7 @@ import com.example.network.MultiplayerEvent
 import com.example.network.RoomClientSession
 import com.example.network.RoomHostHub
 import com.example.network.WifiLanTransport
+import com.example.online.RoomChatMessage
 import com.example.online.UserProfileRepository
 import com.example.online.authStateFlow
 import com.example.ui.components.BoardVisualTheme
@@ -36,6 +37,7 @@ import com.example.update.AppUpdateChecker
 import com.example.update.AppUpdateInfo
 import com.example.update.UpdateCheckResult
 import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -141,7 +143,10 @@ data class DamasUiState(
     val animatingMarble: AnimatingMarble? = null,
     val canUndo: Boolean = false,
     val matchEndedWithoutWinner: Boolean = false,
-    val matchEndSummary: String? = null
+    val matchEndSummary: String? = null,
+    val roomChatMessages: List<RoomChatMessage> = emptyList(),
+    val isChatOpen: Boolean = false,
+    val unreadChatCount: Int = 0
 ) {
     val localPlayerCount: Int
         get() = localColorConfig.playerCount
@@ -174,6 +179,7 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
     private var lastLobbyPlayerCount: Int = 0
     private val undoHistory = ArrayDeque<GameState>()
     private var animationSeq = 0
+    private var localChatSeq = 0
 
     private val _uiState = MutableStateFlow(
         DamasUiState(
@@ -555,6 +561,9 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                 canUndo = false,
                 matchEndedWithoutWinner = false,
                 matchEndSummary = null,
+                roomChatMessages = emptyList(),
+                isChatOpen = false,
+                unreadChatCount = 0,
                 lobbyPlayers = emptyList(),
                 lobbyActiveCorners = listOf(StarCorner.BOTTOM, StarCorner.TOP),
                 wifiServerRunning = false,
@@ -1013,12 +1022,81 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setChatOpen(open: Boolean) {
+        _uiState.update {
+            it.copy(
+                isChatOpen = open,
+                unreadChatCount = if (open) 0 else it.unreadChatCount
+            )
+        }
+    }
+
+    fun sendNetworkChatMessage(rawText: String) {
+        val ui = _uiState.value
+        if (ui.sessionMode == SessionMode.LOCAL) return
+        val cleanText = rawText.trim().take(240)
+        if (cleanText.isEmpty()) return
+        val game = ui.gameState
+        val me = game?.players?.firstOrNull { it.slot == ui.localSlot }
+        val senderName = me?.name ?: ui.playerName.trim().ifBlank { "Jugador" }
+        val senderCornerId = me?.corner?.id ?: StarCorner.BOTTOM.id
+        val senderAvatarId = me?.avatarId ?: ui.playerAvatar.id
+
+        appendLocalChatMessage(
+            senderSlot = ui.localSlot,
+            senderName = senderName,
+            senderCornerId = senderCornerId,
+            senderAvatarId = senderAvatarId,
+            text = cleanText,
+            countAsUnread = false
+        )
+        if (ui.isHost) {
+            hostHub?.broadcastHostChat(senderCornerId, cleanText)
+        } else {
+            clientSession?.sendChatMessage(senderCornerId, cleanText)
+        }
+    }
+
+    private fun appendLocalChatMessage(
+        senderSlot: Int,
+        senderName: String,
+        senderCornerId: Int,
+        senderAvatarId: String,
+        text: String,
+        countAsUnread: Boolean
+    ) {
+        val modeLabel = when (_uiState.value.sessionMode) {
+            SessionMode.WIFI_HOST, SessionMode.WIFI_CLIENT -> "Wi-Fi"
+            SessionMode.BT_HOST, SessionMode.BT_CLIENT -> "Bluetooth"
+            else -> "Mesa"
+        }
+        val msg = RoomChatMessage(
+            id = "local_${++localChatSeq}",
+            roomCode = modeLabel,
+            senderUid = "slot_$senderSlot",
+            senderName = senderName.ifBlank { "Jugador" },
+            senderCornerId = senderCornerId.toLong(),
+            senderAvatarId = senderAvatarId,
+            text = text,
+            createdAt = Timestamp.now()
+        )
+        _uiState.update { state ->
+            val updated = (state.roomChatMessages + msg).takeLast(80)
+            val nextUnread = if (countAsUnread && !state.isChatOpen) state.unreadChatCount + 1 else state.unreadChatCount
+            state.copy(
+                roomChatMessages = updated,
+                unreadChatCount = nextUnread
+            )
+        }
+    }
+
     fun surrenderMatch() {
         val ui = _uiState.value
         val game = ui.gameState ?: return
         if (game.winner != null || ui.matchEndedWithoutWinner) return
         val mySlot = if (ui.sessionMode == SessionMode.LOCAL) game.currentPlayer.slot else ui.localSlot
         val me = game.players.firstOrNull { it.slot == mySlot } ?: game.currentPlayer
+        if (me.isSurrendered) return
         applyMatchEnd(actorSlot = me.slot, actorName = me.name, isResign = true)
 
         if (ui.sessionMode != SessionMode.LOCAL) {
@@ -1045,25 +1123,71 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun applyMatchEnd(actorSlot: Int, actorName: String, isResign: Boolean) {
         botTurnJob?.cancel()
-        val game = _uiState.value.gameState ?: return
-        if (game.winner != null || _uiState.value.matchEndedWithoutWinner) return
+        val uiBefore = _uiState.value
+        val game = uiBefore.gameState ?: return
+        if (game.winner != null || uiBefore.matchEndedWithoutWinner) return
 
         if (isResign) {
-            val opponents = game.players.filter { it.slot != actorSlot }
-            val winner = if (opponents.size == 1) {
-                opponents.first()
-            } else {
-                opponents.maxByOrNull { opp ->
-                    ChineseCheckersEngine.progressCount(game, opp.corner)
-                }
+            val surrenderResult = ChineseCheckersEngine.applySurrender(game, actorSlot) ?: return
+            val quitter = surrenderResult.surrenderedPlayer
+            val quitterName = actorName.ifBlank { quitter.name }
+
+            if (uiBefore.sessionMode != SessionMode.LOCAL) {
+                appendLocalChatMessage(
+                    senderSlot = quitter.slot,
+                    senderName = quitterName,
+                    senderCornerId = quitter.corner.id,
+                    senderAvatarId = quitter.avatarId,
+                    text = "🏳️ $quitterName se rindió y se retiró de la partida.",
+                    countAsUnread = true
+                )
             }
+
+            if (!surrenderResult.matchEnded) {
+                val nextGame = surrenderResult.nextState
+                val isLocalQuitter = uiBefore.sessionMode != SessionMode.LOCAL && quitter.slot == uiBefore.localSlot
+                val keepSelected = if (!isLocalQuitter && uiBefore.selectedHole != null) {
+                    val owner = nextGame.board[uiBefore.selectedHole]
+                    if (owner != null && owner != quitter.corner) uiBefore.selectedHole else null
+                } else {
+                    null
+                }
+                val refreshedMoves = if (keepSelected != null) {
+                    val owner = nextGame.board[keepSelected]
+                    if (owner != null) ChineseCheckersEngine.getPreviewMoves(nextGame, keepSelected, owner)
+                    else emptyMap()
+                } else {
+                    emptyMap()
+                }
+                _uiState.update {
+                    it.copy(
+                        gameState = nextGame,
+                        selectedHole = keepSelected,
+                        validMoves = refreshedMoves,
+                        animatingMarble = null
+                    )
+                }
+                soundEngine.playMatchEnd()
+                showBanner(
+                    if (isLocalQuitter) {
+                        "Te rendiste y te retiraste. La partida continúa con los demás jugadores."
+                    } else {
+                        "$quitterName se rindió y se retiró de la partida."
+                    }
+                )
+                maybeScheduleBotTurn()
+                return
+            }
+
+            val winner = surrenderResult.winner
             _uiState.update {
                 it.copy(
-                    gameState = game.copy(winner = winner),
+                    gameState = surrenderResult.nextState,
                     selectedHole = null,
                     validMoves = emptyMap(),
+                    animatingMarble = null,
                     matchEndedWithoutWinner = winner == null,
-                    matchEndSummary = "$actorName se rindió tras ${game.moveCount} jugadas."
+                    matchEndSummary = "$quitterName se rindió tras ${game.moveCount} jugadas."
                 )
             }
             val uiNow = _uiState.value
@@ -1072,7 +1196,7 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                     (uiNow.sessionMode == SessionMode.LOCAL && !winner.isBot)
                 )
             if (iWonByResign) soundEngine.playVictory() else soundEngine.playMatchEnd()
-            showBanner("$actorName se rindió.")
+            showBanner("$quitterName se rindió.")
         } else {
             _uiState.update {
                 it.copy(
@@ -1093,10 +1217,14 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         val ui = _uiState.value
         val game = ui.gameState ?: return
         if (game.winner != null || ui.matchEndedWithoutWinner) return
+        if (ui.sessionMode != SessionMode.LOCAL) {
+            val localPlayer = game.players.firstOrNull { it.slot == ui.localSlot }
+            if (localPlayer?.isSurrendered == true) return
+        }
 
         val activePlayer = game.currentPlayer
         val isPlayableTurn = when {
-            activePlayer.isBot -> false
+            activePlayer.isBot || activePlayer.isSurrendered -> false
             ui.sessionMode == SessionMode.LOCAL -> true
             else -> activePlayer.slot == ui.localSlot
         }
@@ -1143,9 +1271,9 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         val tappedOwner = game.board[coord]
         val canPreviewOwner = if (tappedOwner != null) {
             if (ui.sessionMode == SessionMode.LOCAL) {
-                game.players.any { !it.isBot && it.corner == tappedOwner }
+                game.players.any { !it.isBot && !it.isSurrendered && it.corner == tappedOwner }
             } else {
-                game.players.firstOrNull { it.slot == ui.localSlot }?.corner == tappedOwner
+                game.players.firstOrNull { it.slot == ui.localSlot && !it.isSurrendered }?.corner == tappedOwner
             }
         } else {
             false
@@ -1365,6 +1493,16 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                         isResign = event.isResign
                     )
                 }
+                is MultiplayerEvent.ChatMessageReceived -> {
+                    appendLocalChatMessage(
+                        senderSlot = event.senderSlot,
+                        senderName = event.senderName,
+                        senderCornerId = event.senderCornerId,
+                        senderAvatarId = event.senderAvatarId,
+                        text = event.text,
+                        countAsUnread = true
+                    )
+                }
                 is MultiplayerEvent.StatusBanner -> {
                     showBanner(event.message, isError = event.isError)
                 }
@@ -1380,6 +1518,9 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                         state.copy(
                             screen = fallbackScreen,
                             gameState = null,
+                            roomChatMessages = emptyList(),
+                            isChatOpen = false,
+                            unreadChatCount = 0,
                             wifiClientConnected = false,
                             wifiServerRunning = false,
                             btClientConnected = false,
@@ -1411,7 +1552,10 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                 animatingMarble = null,
                 canUndo = false,
                 matchEndedWithoutWinner = false,
-                matchEndSummary = null
+                matchEndSummary = null,
+                roomChatMessages = emptyList(),
+                isChatOpen = false,
+                unreadChatCount = 0
             )
         }
     }

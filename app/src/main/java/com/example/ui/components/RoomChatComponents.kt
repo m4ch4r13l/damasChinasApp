@@ -151,22 +151,25 @@ fun LobbyChatPreviewCard(
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 recent.forEach { msg ->
+                    val isSystemNotice = msg.text.startsWith("🏳️ ")
                     val accent = msg.senderCorner.marblePalette().primary
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         MarbleDot(corner = msg.senderCorner, size = 12.dp)
-                        Text(
-                            text = "${msg.senderName}: ",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = accent,
-                            maxLines = 1
-                        )
+                        if (!isSystemNotice) {
+                            Text(
+                                text = "${msg.senderName}: ",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = accent,
+                                maxLines = 1
+                            )
+                        }
                         Text(
                             text = msg.text,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = if (isSystemNotice) ui.statusError else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
@@ -311,11 +314,18 @@ fun RoomChatBottomSheet(
                         ) { msg ->
                             val isMine = msg.senderUid == currentUserId
                             val timeLabel = msg.createdAt?.toDate()?.let { timeFormatter.format(it) } ?: ""
-                            ChatMessageBubble(
-                                message = msg,
-                                isMine = isMine,
-                                timeLabel = timeLabel
-                            )
+                            if (msg.text.startsWith("🏳️ ")) {
+                                ChatSystemNoticePill(
+                                    message = msg,
+                                    timeLabel = timeLabel
+                                )
+                            } else {
+                                ChatMessageBubble(
+                                    message = msg,
+                                    isMine = isMine,
+                                    timeLabel = timeLabel
+                                )
+                            }
                         }
                     }
                 }
@@ -417,6 +427,48 @@ fun RoomChatBottomSheet(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatSystemNoticePill(
+    message: RoomChatMessage,
+    timeLabel: String
+) {
+    val ui = DamasTheme.palette
+    val pillShape = RoundedCornerShape(14.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.Center
+    ) {
+        Row(
+            modifier = Modifier
+                .widthIn(max = 310.dp)
+                .clip(pillShape)
+                .background(ui.statusError.copy(alpha = 0.14f))
+                .border(1.dp, ui.statusError.copy(alpha = 0.40f), pillShape)
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .testTag("chat_system_notice_pill"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            MarbleDot(corner = message.senderCorner, size = 12.dp)
+            Text(
+                text = message.text,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = ui.textPrimary,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            if (timeLabel.isNotBlank()) {
+                Text(
+                    text = timeLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = ui.textSecondary.copy(alpha = 0.80f)
+                )
             }
         }
     }

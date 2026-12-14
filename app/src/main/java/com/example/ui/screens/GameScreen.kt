@@ -135,9 +135,15 @@ fun GameScreen(
         }
     }
 
+    val localPlayer = game.players.firstOrNull { it.slot == state.localSlot }
+    val hasLocalSurrendered = isMultiplayer && (localPlayer?.isSurrendered == true)
+    val activeHumanCount = game.players.count { !it.isBot && !it.isSurrendered }
+    val willContinueOnSurrender = activeHumanCount >= 3
+
     val isMyTurn = when {
         isMatchOver -> false
-        game.currentPlayer.isBot -> false
+        hasLocalSurrendered -> false
+        game.currentPlayer.isBot || game.currentPlayer.isSurrendered -> false
         state.sessionMode == SessionMode.LOCAL -> true
         else -> game.currentPlayer.slot == state.localSlot
     }
@@ -239,6 +245,7 @@ fun GameScreen(
                                 validMoves = state.validMoves,
                                 boardTheme = boardTheme,
                                 pieceStyle = pieceStyle,
+                                hasLocalSurrendered = hasLocalSurrendered,
                                 onShowResult = if (isMatchOver && isInspectingFinalBoard) {
                                     { isInspectingFinalBoard = false }
                                 } else null
@@ -362,6 +369,7 @@ fun GameScreen(
                         validMoves = state.validMoves,
                         boardTheme = boardTheme,
                         pieceStyle = pieceStyle,
+                        hasLocalSurrendered = hasLocalSurrendered,
                         onShowResult = if (isMatchOver && isInspectingFinalBoard) {
                             { isInspectingFinalBoard = false }
                         } else null,
@@ -554,6 +562,8 @@ fun GameScreen(
             MultiplayerMatchOptionsDialog(
                 sessionMode = state.sessionMode,
                 isHost = state.isHost,
+                hasLocalSurrendered = hasLocalSurrendered,
+                willContinueOnSurrender = willContinueOnSurrender,
                 onDismiss = { showMatchOptionsDialog = false },
                 onLeaveTemporarily = {
                     showMatchOptionsDialog = false
@@ -599,6 +609,8 @@ fun GameScreen(
 private fun MultiplayerMatchOptionsDialog(
     sessionMode: SessionMode,
     isHost: Boolean,
+    hasLocalSurrendered: Boolean,
+    willContinueOnSurrender: Boolean,
     onDismiss: () -> Unit,
     onLeaveTemporarily: () -> Unit,
     onSurrender: () -> Unit,
@@ -615,10 +627,12 @@ private fun MultiplayerMatchOptionsDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = if (isOnline) {
-                        "Puedes salir temporalmente y volver desde «Tus partidas online», o rendirte / finalizar para cerrar la sala."
-                    } else {
-                        "Puedes rendirte para ceder la victoria, finalizar la partida o desconectarte de la mesa."
+                    text = when {
+                        hasLocalSurrendered -> "Ya te rendiste y tus fichas fueron retiradas. Puedes seguir viendo la partida o salir de la mesa."
+                        isOnline && willContinueOnSurrender -> "Puedes salir temporalmente o rendirte: tus fichas desaparecerán y la partida continuará con los demás jugadores."
+                        isOnline -> "Puedes salir temporalmente y volver desde «Tus partidas online», o rendirte / finalizar para cerrar la sala."
+                        willContinueOnSurrender -> "Si te rindes, tus fichas desaparecerán, se avisará en el chat y la partida continuará con los demás jugadores."
+                        else -> "Puedes rendirte para ceder la victoria, finalizar la partida o desconectarte de la mesa."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = ui.textSecondary
@@ -641,29 +655,37 @@ private fun MultiplayerMatchOptionsDialog(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Salir sin terminar (volver luego)", color = ui.accentBright)
+                        Text(
+                            if (hasLocalSurrendered) "Volver al lobby online" else "Salir sin terminar (volver luego)",
+                            color = ui.accentBright
+                        )
                     }
                 }
 
-                Button(
-                    onClick = onSurrender,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFC6473B),
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("dialog_surrender_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Flag,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Rendirse (gana el rival)")
+                if (!hasLocalSurrendered) {
+                    Button(
+                        onClick = onSurrender,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFC6473B),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("dialog_surrender_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Flag,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            if (willContinueOnSurrender) "Rendirse y retirarse"
+                            else "Rendirse (gana el rival)"
+                        )
+                    }
                 }
 
                 if (isHost) {

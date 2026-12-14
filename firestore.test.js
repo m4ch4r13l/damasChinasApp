@@ -1312,6 +1312,139 @@ test("UserProfile accepts all 5 uiTheme, 15 boardTheme, and 15 pieceStyle values
   );
 });
 
+test("Multi-player surrender removes marbles and continues match until <= 1 active human remains; spoofing or moving after surrender fails", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const carolDb = testEnv.authenticatedContext(CAROL_UID).firestore();
+  const MULTI_CODE = "S3R8N2";
+
+  // 3-human playing room (Alice, Bob, Carol)
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("online_rooms").doc(MULTI_CODE).set({
+      roomCode: MULTI_CODE,
+      hostUid: ALICE_UID,
+      status: "playing",
+      maxPlayers: 3,
+      memberUids: [ALICE_UID, BOB_UID, CAROL_UID],
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 2, host: false },
+        { uid: CAROL_UID, name: "Carol", slot: 2, cornerId: 4, host: false },
+      ],
+      boardState: makeBoardState("0", "2"),
+      currentTurnIndex: 1,
+      currentTurnUid: BOB_UID,
+      moveCount: 4,
+      createdAt: pastTime(6000),
+      updatedAt: pastTime(5000),
+    });
+  });
+
+  // Carol CANNOT spoof Bob's surrender
+  await assertFails(
+    carolDb.collection("online_rooms").doc(MULTI_CODE).update({
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 2, host: false, surrendered: true },
+        { uid: CAROL_UID, name: "Carol", slot: 2, cornerId: 4, host: false },
+      ],
+      surrenderedUids: [BOB_UID],
+      boardState: makeBoardState("0", "."),
+      currentTurnIndex: 2,
+      currentTurnUid: CAROL_UID,
+      updatedAt: pastTime(4500),
+    })
+  );
+
+  // Bob surrenders on his own turn -> marbles cleared, match continues with Carol's turn
+  await assertSucceeds(
+    bobDb.collection("online_rooms").doc(MULTI_CODE).update({
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 2, host: false, surrendered: true },
+        { uid: CAROL_UID, name: "Carol", slot: 2, cornerId: 4, host: false },
+      ],
+      surrenderedUids: [BOB_UID],
+      boardState: makeBoardState("0", "."),
+      currentTurnIndex: 2,
+      currentTurnUid: CAROL_UID,
+      updatedAt: pastTime(4000),
+    })
+  );
+
+  // Bob posts surrender notice in room chat
+  await assertSucceeds(
+    bobDb.collection("online_rooms").doc(MULTI_CODE).collection("messages").add({
+      roomCode: MULTI_CODE,
+      senderUid: BOB_UID,
+      senderName: "Bob",
+      senderCornerId: 2,
+      text: "🏳️ Bob se rindió y se retiró de la partida.",
+      createdAt: pastTime(3900),
+    })
+  );
+
+  // Bob CANNOT surrender a second time or finish the match after surrendering
+  await assertFails(
+    bobDb.collection("online_rooms").doc(MULTI_CODE).update({
+      status: "finished",
+      winnerUid: ALICE_UID,
+      winnerName: "Alice",
+      endReason: "resign",
+      endedByUid: BOB_UID,
+      endedByName: "Bob",
+      updatedAt: pastTime(3500),
+    })
+  );
+
+  // Carol submits a move passing turn back to Alice (skipping surrendered Bob)
+  await assertSucceeds(
+    carolDb.collection("online_rooms").doc(MULTI_CODE).update({
+      boardState: makeBoardState("0", "."),
+      currentTurnIndex: 0,
+      currentTurnUid: ALICE_UID,
+      moveCount: 5,
+      lastMove: { fromQ: 1, fromR: 1, toQ: 1, toR: 2, playerSlot: 2, path: ["1,1", "1,2"] },
+      status: "playing",
+      updatedAt: pastTime(3000),
+    })
+  );
+
+  // Carol CANNOT pass turn to already-surrendered Bob
+  await assertFails(
+    aliceDb.collection("online_rooms").doc(MULTI_CODE).update({
+      boardState: makeBoardState("0", "."),
+      currentTurnIndex: 1,
+      currentTurnUid: BOB_UID,
+      moveCount: 6,
+      lastMove: { fromQ: 0, fromR: 0, toQ: 0, toR: 1, playerSlot: 0, path: ["0,0", "0,1"] },
+      status: "playing",
+      updatedAt: pastTime(2500),
+    })
+  );
+
+  // Now Carol surrenders -> only Alice remains -> match ends with Alice as winner
+  await assertSucceeds(
+    carolDb.collection("online_rooms").doc(MULTI_CODE).update({
+      status: "finished",
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 2, host: false, surrendered: true },
+        { uid: CAROL_UID, name: "Carol", slot: 2, cornerId: 4, host: false, surrendered: true },
+      ],
+      surrenderedUids: [BOB_UID, CAROL_UID],
+      boardState: makeBoardState("0", "."),
+      winnerUid: ALICE_UID,
+      winnerName: "Alice",
+      endReason: "resign",
+      endedByUid: CAROL_UID,
+      endedByName: "Carol",
+      updatedAt: pastTime(2000),
+    })
+  );
+});
+
+
 
 
 

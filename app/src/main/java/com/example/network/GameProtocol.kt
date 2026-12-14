@@ -29,6 +29,13 @@ sealed interface ProtocolMessage {
         val actorName: String,
         val isResign: Boolean
     ) : ProtocolMessage
+    data class ChatMessage(
+        val senderSlot: Int,
+        val senderName: String,
+        val senderCornerId: Int,
+        val senderAvatarId: String = "",
+        val text: String
+    ) : ProtocolMessage
     data class SystemNotice(val message: String, val isFatal: Boolean = false) : ProtocolMessage
 }
 
@@ -85,6 +92,14 @@ object GameProtocol {
                 json.put("slot", message.actorSlot)
                 json.put("name", message.actorName)
                 json.put("resign", message.isResign)
+            }
+            is ProtocolMessage.ChatMessage -> {
+                json.put("type", "CHAT")
+                json.put("slot", message.senderSlot)
+                json.put("name", message.senderName)
+                json.put("corner", message.senderCornerId)
+                if (message.senderAvatarId.isNotBlank()) json.put("avatar", message.senderAvatarId)
+                json.put("text", message.text)
             }
             is ProtocolMessage.SystemNotice -> {
                 json.put("type", "NOTICE")
@@ -158,6 +173,17 @@ object GameProtocol {
                     actorName = json.optString("name", "Jugador").trim().ifBlank { "Jugador" },
                     isResign = json.optBoolean("resign", true)
                 )
+                "CHAT" -> {
+                    val cleanText = json.optString("text", "").trim().take(240)
+                    if (cleanText.isEmpty()) null
+                    else ProtocolMessage.ChatMessage(
+                        senderSlot = json.optInt("slot", 0),
+                        senderName = json.optString("name", "Jugador").trim().ifBlank { "Jugador" }.take(18),
+                        senderCornerId = json.optInt("corner", 0).coerceIn(0, 5),
+                        senderAvatarId = json.optString("avatar", "").take(24),
+                        text = cleanText
+                    )
+                }
                 "NOTICE" -> ProtocolMessage.SystemNotice(
                     message = json.optString("message", ""),
                     isFatal = json.optBoolean("fatal", false)

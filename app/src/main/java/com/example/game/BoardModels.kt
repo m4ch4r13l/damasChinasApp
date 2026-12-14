@@ -273,7 +273,8 @@ data class PlayerInfo(
     val isBot: Boolean = false,
     val avatarId: String = "",
     val isOnline: Boolean? = null,
-    val isReady: Boolean? = null
+    val isReady: Boolean? = null,
+    val isSurrendered: Boolean = false
 )
 
 data class GameMove(

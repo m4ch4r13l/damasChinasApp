@@ -32,7 +32,11 @@
         },
         "players": {
           "type": "array",
-          "description": "Bounded list of player maps ({uid, name, slot, cornerId, host, avatarId?, bot?}) participating in the match, including optional host-added CPU bots."
+          "description": "Bounded list of player maps ({uid, name, slot, cornerId, host, avatarId?, bot?, surrendered?}) participating in the match, including optional host-added CPU bots."
+        },
+        "surrenderedUids": {
+          "type": "array",
+          "description": "Optional list of Firebase Auth UIDs of players who surrendered mid-match in a multi-player game."
         },
         "cpuDifficulty": {
           "type": "string",

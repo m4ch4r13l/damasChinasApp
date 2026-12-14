@@ -57,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
@@ -64,6 +65,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -572,11 +574,13 @@ private fun PlayerProgressCard(
         else -> 4.5.dp
     }
 
+    val isSurrendered = player.isSurrendered
     Column(
         modifier = modifier
+            .alpha(if (isSurrendered) 0.56f else 1f)
             .clip(shape)
             .background(
-                if (isTurn) Brush.verticalGradient(
+                if (isTurn && !isSurrendered) Brush.verticalGradient(
                     listOf(
                         accent.copy(alpha = 0.30f),
                         ui.bgCardBottom.copy(alpha = 0.94f)
@@ -589,8 +593,8 @@ private fun PlayerProgressCard(
                 )
             )
             .border(
-                width = if (isTurn) 1.5.dp else 1.dp,
-                color = borderColor,
+                width = if (isTurn && !isSurrendered) 1.5.dp else 1.dp,
+                color = if (isSurrendered) ui.statusError.copy(alpha = 0.32f) else borderColor,
                 shape = shape
             )
             .padding(horizontal = horizPad, vertical = vertPad)
@@ -646,14 +650,16 @@ private fun PlayerProgressCard(
                     0 -> MaterialTheme.typography.labelLarge
                     1 -> MaterialTheme.typography.labelMedium
                     else -> MaterialTheme.typography.labelSmall
-                },
-                fontWeight = if (isTurn) FontWeight.Bold else FontWeight.Medium,
-                color = ui.textPrimary,
+                }.copy(
+                    textDecoration = if (isSurrendered) TextDecoration.LineThrough else TextDecoration.None
+                ),
+                fontWeight = if (isTurn && !isSurrendered) FontWeight.Bold else FontWeight.Medium,
+                color = if (isSurrendered) ui.textSecondary else ui.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            if (compactTier == 0 && player.isOnline != null) {
+            if (compactTier == 0 && !isSurrendered && player.isOnline != null) {
                 Text(
                     text = if (player.isOnline) "En línea" else "Offline",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
@@ -662,7 +668,7 @@ private fun PlayerProgressCard(
                     maxLines = 1
                 )
             }
-            if (isTurn) {
+            if (isTurn && !isSurrendered) {
                 Box(
                     modifier = Modifier
                         .size(if (compactTier == 2) 6.dp else 7.dp)
@@ -673,58 +679,82 @@ private fun PlayerProgressCard(
             }
         }
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            if (compactTier <= 1) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    for (slot in 1..10) {
-                        val lit = slot <= progress
+        if (isSurrendered) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Flag,
+                    contentDescription = null,
+                    tint = ui.statusError,
+                    modifier = Modifier.size(if (compactTier == 2) 11.dp else 13.dp)
+                )
+                Text(
+                    text = if (compactTier == 2) "Retirado" else "Se rindió · Retirado",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = if (compactTier == 2) 9.5.sp else 10.5.sp
+                    ),
+                    fontWeight = FontWeight.SemiBold,
+                    color = ui.statusError,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (compactTier <= 1) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        for (slot in 1..10) {
+                            val lit = slot <= progress
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(if (compactTier == 0) 6.dp else 5.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (lit) Brush.verticalGradient(
+                                            listOf(palette.highlight, accent)
+                                        ) else Brush.verticalGradient(
+                                            listOf(Color.Black.copy(alpha = 0.55f), Color.White.copy(alpha = 0.06f))
+                                        )
+                                    )
+                            )
+                        }
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(5.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.52f))
+                    ) {
                         Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .height(if (compactTier == 0) 6.dp else 5.dp)
+                                .fillMaxWidth(fraction = (progress / 10f).coerceIn(0f, 1f))
+                                .fillMaxHeight()
                                 .clip(CircleShape)
-                                .background(
-                                    if (lit) Brush.verticalGradient(
-                                        listOf(palette.highlight, accent)
-                                    ) else Brush.verticalGradient(
-                                        listOf(Color.Black.copy(alpha = 0.55f), Color.White.copy(alpha = 0.06f))
-                                    )
-                                )
+                                .background(Brush.horizontalGradient(listOf(accent, palette.highlight)))
                         )
                     }
                 }
-            } else {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(5.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.52f))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(fraction = (progress / 10f).coerceIn(0f, 1f))
-                            .fillMaxHeight()
-                            .clip(CircleShape)
-                            .background(Brush.horizontalGradient(listOf(accent, palette.highlight)))
-                    )
-                }
+                Text(
+                    text = "$progress/10",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = if (compactTier == 2) 10.sp else 11.sp
+                    ),
+                    fontWeight = if (isTurn) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isTurn) ui.accentBright else ui.textSecondary
+                )
             }
-            Text(
-                text = "$progress/10",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = if (compactTier == 2) 10.sp else 11.sp
-                ),
-                fontWeight = if (isTurn) FontWeight.Bold else FontWeight.Medium,
-                color = if (isTurn) ui.accentBright else ui.textSecondary
-            )
         }
     }
 }
@@ -739,6 +769,7 @@ fun TurnStatusDock(
     boardTheme: BoardVisualTheme,
     pieceStyle: PieceStyle,
     modifier: Modifier = Modifier,
+    hasLocalSurrendered: Boolean = false,
     onShowResult: (() -> Unit)? = null
 ) {
     val displayPlayer = game.winner ?: game.currentPlayer
@@ -746,7 +777,7 @@ fun TurnStatusDock(
     val accent = displayPlayer.corner.marblePalette().primary
     val validCount = validMoves.size
     val isFinished = game.winner != null || matchEndedWithoutWinner
-    val isPreviewing = !isFinished && !isMyTurn && selectedHole != null
+    val isPreviewing = !isFinished && !isMyTurn && !hasLocalSurrendered && selectedHole != null
     val hasChainJump = !isFinished && selectedHole != null && validMoves.values.any { it.size > 2 }
 
     val pulse = rememberInfiniteTransition(label = "dock_beacon_pulse")
@@ -769,6 +800,7 @@ fun TurnStatusDock(
     }
     val subline = when {
         isFinished -> "Jugada final marcada en el tablero · ${game.moveCount} jugadas"
+        hasLocalSurrendered -> "Te rendiste · Observando la partida en curso"
         isPreviewing && validCount > 0 -> "Vista previa: $validCount movimiento(s) · Espera tu turno"
         isPreviewing -> "Vista previa: canica bloqueada por ahora"
         active.isBot -> "Calculando jugada · Toca tus fichas para ver movimientos"
