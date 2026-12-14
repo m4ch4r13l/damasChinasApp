@@ -19,11 +19,10 @@ android {
     versionCode = 2
     versionName = "1.1.0"
 
-    // Replace TU_USUARIO/TU_REPO with your GitHub repository path before pushing updates.
     buildConfigField(
       "String",
       "UPDATE_MANIFEST_URL",
-      "\"https://raw.githubusercontent.com/TU_USUARIO/TU_REPO/main/version.json\""
+      "\"https://raw.githubusercontent.com/m4ch4r13l/damasChinasApp/main/version.json\""
     )
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
