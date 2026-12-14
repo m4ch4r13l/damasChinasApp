@@ -1,0 +1,491 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.game.PlayerAvatar
+import com.example.online.RoomChatMessage
+import com.example.ui.theme.DamasTheme
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val QUICK_CHAT_PHRASES = listOf(
+    "¡Hola!",
+    "¡Listo!",
+    "¡Buena jugada!",
+    "¡Buen salto!",
+    "Un segundo",
+    "¡Buena partida!"
+)
+
+@Composable
+fun LobbyChatPreviewCard(
+    messages: List<RoomChatMessage>,
+    unreadCount: Int,
+    onOpenChat: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ui = DamasTheme.palette
+    ArtisanalPanel(
+        modifier = modifier
+            .clickable(onClick = onOpenChat)
+            .testTag("waiting_room_open_chat_button"),
+        highlighted = unreadCount > 0,
+        contentPadding = 14.dp
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.ChatBubbleOutline,
+                contentDescription = null,
+                tint = ui.accentBright,
+                modifier = Modifier.size(19.dp)
+            )
+            Text(
+                text = "Chat de la sala",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            if (unreadCount > 0) {
+                Surface(
+                    shape = CircleShape,
+                    color = ui.statusSuccess
+                ) {
+                    Text(
+                        text = if (unreadCount > 9) "9+ nuevos" else "$unreadCount nuevo(s)",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = ui.onAccent,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            } else {
+                Surface(
+                    shape = CircleShape,
+                    color = ui.accent.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.35f))
+                ) {
+                    Text(
+                        text = "Abrir",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = ui.accentBright,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        val recent = messages.takeLast(2)
+        if (recent.isEmpty()) {
+            Text(
+                text = "Aún no hay mensajes. Toca aquí para saludar a la mesa.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                recent.forEach { msg ->
+                    val accent = msg.senderCorner.marblePalette().primary
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        MarbleDot(corner = msg.senderCorner, size = 12.dp)
+                        Text(
+                            text = "${msg.senderName}: ",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = accent,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = msg.text,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RoomChatBottomSheet(
+    roomCode: String,
+    currentUserId: String,
+    messages: List<RoomChatMessage>,
+    isSending: Boolean,
+    onlineCount: Int,
+    onSendMessage: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val ui = DamasTheme.palette
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val listState = rememberLazyListState()
+    var draftText by rememberSaveable(roomCode) { mutableStateOf("") }
+    val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.lastIndex)
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = ui.bgCardBottom,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = {
+            BottomSheetDefaults.DragHandle(color = ui.accent.copy(alpha = 0.55f))
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ChatBubbleOutline,
+                    contentDescription = null,
+                    tint = ui.accentBright,
+                    modifier = Modifier.size(22.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Chat · Sala $roomCode",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(ui.statusSuccess)
+                        )
+                        Text(
+                            text = "$onlineCount en línea ahora",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ui.statusSuccess
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("room_chat_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Cerrar chat",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            BrassRuleDivider()
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 190.dp, max = 330.dp)
+            ) {
+                if (messages.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ChatBubbleOutline,
+                            contentDescription = null,
+                            tint = ui.accent.copy(alpha = 0.45f),
+                            modifier = Modifier.size(34.dp)
+                        )
+                        Text(
+                            text = "Saluda a la mesa o usa una frase rápida para coordinar la partida.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(
+                            items = messages,
+                            key = { msg -> msg.id.ifBlank { "${msg.senderUid}_${msg.createdAt?.seconds}_${msg.text}" } }
+                        ) { msg ->
+                            val isMine = msg.senderUid == currentUserId
+                            val timeLabel = msg.createdAt?.toDate()?.let { timeFormatter.format(it) } ?: ""
+                            ChatMessageBubble(
+                                message = msg,
+                                isMine = isMine,
+                                timeLabel = timeLabel
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                contentPadding = PaddingValues(horizontal = 2.dp)
+            ) {
+                items(QUICK_CHAT_PHRASES) { phrase ->
+                    Surface(
+                        shape = CircleShape,
+                        color = ui.bgCardElevated,
+                        border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.34f)),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(enabled = !isSending) {
+                                onSendMessage(phrase)
+                            }
+                            .testTag("quick_chat_${phrase.hashCode()}")
+                    ) {
+                        Text(
+                            text = phrase,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                            color = ui.accentBright,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val submit = {
+                    val trimmed = draftText.trim()
+                    if (trimmed.isNotEmpty() && !isSending) {
+                        onSendMessage(trimmed)
+                        draftText = ""
+                    }
+                }
+                OutlinedTextField(
+                    value = draftText,
+                    onValueChange = { if (it.length <= 240) draftText = it },
+                    placeholder = {
+                        Text(
+                            text = "Escribe un mensaje...",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    },
+                    maxLines = 3,
+                    shape = RoundedCornerShape(16.dp),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { submit() }),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = ui.accentBright,
+                        unfocusedBorderColor = ui.accent.copy(alpha = 0.32f),
+                        focusedContainerColor = ui.bgCardDeep,
+                        unfocusedContainerColor = ui.bgCardDeep
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("room_chat_input")
+                )
+
+                val canSend = draftText.trim().isNotEmpty() && !isSending
+                Surface(
+                    shape = CircleShape,
+                    color = if (canSend) ui.accent else ui.bgCardElevated,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    IconButton(
+                        onClick = submit,
+                        enabled = canSend,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("room_chat_send_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                            contentDescription = "Enviar mensaje",
+                            tint = if (canSend) ui.onAccent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatMessageBubble(
+    message: RoomChatMessage,
+    isMine: Boolean,
+    timeLabel: String
+) {
+    val ui = DamasTheme.palette
+    val accent = message.senderCorner.marblePalette().primary
+    val bubbleShape = RoundedCornerShape(
+        topStart = 16.dp,
+        topEnd = 16.dp,
+        bottomStart = if (isMine) 16.dp else 4.dp,
+        bottomEnd = if (isMine) 4.dp else 16.dp
+    )
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.Bottom
+    ) {
+        if (!isMine) {
+            if (message.senderAvatarId.isNotBlank()) {
+                PlayerAvatarBadge(
+                    avatar = PlayerAvatar.fromId(message.senderAvatarId),
+                    size = 26.dp,
+                    ringColor = accent
+                )
+            } else {
+                MarbleDot(corner = message.senderCorner, size = 20.dp)
+            }
+            Spacer(modifier = Modifier.width(7.dp))
+        }
+
+        Column(
+            modifier = Modifier
+                .widthIn(max = 275.dp)
+                .clip(bubbleShape)
+                .background(
+                    if (isMine) ui.bgHighlightTop else ui.bgCardElevated
+                )
+                .border(
+                    width = 1.dp,
+                    color = if (isMine) ui.accent.copy(alpha = 0.48f) else accent.copy(alpha = 0.36f),
+                    shape = bubbleShape
+                )
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (!isMine) {
+                    Text(
+                        text = message.senderName.ifBlank { "Jugador" },
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else {
+                    Text(
+                        text = "Tú",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = ui.accentBright
+                    )
+                }
+                if (timeLabel.isNotBlank()) {
+                    Text(
+                        text = timeLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                    )
+                }
+            }
+            Text(
+                text = message.text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}

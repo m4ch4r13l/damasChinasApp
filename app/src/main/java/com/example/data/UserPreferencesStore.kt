@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.game.AnimationSpeed
+import com.example.game.AppUiTheme
 import com.example.game.CpuDifficulty
 import com.example.game.PieceStyle
 import com.example.game.PlayerAvatar
@@ -29,6 +30,7 @@ class UserPreferencesStore(private val context: Context) {
     private object Keys {
         val PLAYER_NAME = stringPreferencesKey("player_name")
         val AVATAR_ID = stringPreferencesKey("avatar_id")
+        val UI_THEME = stringPreferencesKey("ui_theme")
         val BOARD_THEME = stringPreferencesKey("board_theme")
         val PIECE_STYLE = stringPreferencesKey("piece_style")
         val CPU_DIFFICULTY = stringPreferencesKey("cpu_difficulty")
@@ -50,6 +52,7 @@ class UserPreferencesStore(private val context: Context) {
             UserPreferences(
                 playerName = prefs[Keys.PLAYER_NAME].orEmpty(),
                 avatarId = PlayerAvatar.fromId(prefs[Keys.AVATAR_ID]).id,
+                uiThemeName = AppUiTheme.fromWire(prefs[Keys.UI_THEME]).wireValue,
                 boardThemeName = BoardVisualTheme.fromName(prefs[Keys.BOARD_THEME]).name,
                 pieceStyleName = PieceStyle.fromWire(prefs[Keys.PIECE_STYLE]).wireValue,
                 cpuDifficultyName = CpuDifficulty.fromWire(prefs[Keys.CPU_DIFFICULTY]).wireValue,
@@ -64,6 +67,7 @@ class UserPreferencesStore(private val context: Context) {
         context.damasDataStore.edit { mutable ->
             mutable[Keys.PLAYER_NAME] = prefs.playerName.take(18)
             mutable[Keys.AVATAR_ID] = PlayerAvatar.fromId(prefs.avatarId).id
+            mutable[Keys.UI_THEME] = AppUiTheme.fromWire(prefs.uiThemeName).wireValue
             mutable[Keys.BOARD_THEME] = BoardVisualTheme.fromName(prefs.boardThemeName).name
             mutable[Keys.PIECE_STYLE] = PieceStyle.fromWire(prefs.pieceStyleName).wireValue
             mutable[Keys.CPU_DIFFICULTY] = CpuDifficulty.fromWire(prefs.cpuDifficultyName).wireValue
@@ -80,6 +84,10 @@ class UserPreferencesStore(private val context: Context) {
 
     suspend fun saveAvatar(avatar: PlayerAvatar) {
         context.damasDataStore.edit { it[Keys.AVATAR_ID] = avatar.id }
+    }
+
+    suspend fun saveUiTheme(theme: AppUiTheme) {
+        context.damasDataStore.edit { it[Keys.UI_THEME] = theme.wireValue }
     }
 
     suspend fun saveBoardTheme(theme: BoardVisualTheme) {

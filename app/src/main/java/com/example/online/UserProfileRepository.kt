@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.annotation.Keep
 import com.example.R
 import com.example.game.AnimationSpeed
+import com.example.game.AppUiTheme
 import com.example.game.CpuDifficulty
 import com.example.game.PieceStyle
 import com.example.game.PlayerAvatar
@@ -36,6 +37,7 @@ data class UserCloudProfile(
     @DocumentId val id: String = "",
     val displayName: String = "",
     val avatarId: String = PlayerAvatar.CROWN.id,
+    val uiTheme: String = AppUiTheme.CLASSIC_GOLD.wireValue,
     val boardTheme: String = BoardVisualTheme.IMPERIAL_WALNUT.name,
     val pieceStyle: String = PieceStyle.CAT_EYE.wireValue,
     val cpuDifficulty: String = CpuDifficulty.MEDIUM.wireValue,
@@ -48,6 +50,7 @@ data class UserCloudProfile(
     fun toUserPreferences(): UserPreferences = UserPreferences(
         playerName = displayName.take(18),
         avatarId = PlayerAvatar.fromId(avatarId).id,
+        uiThemeName = AppUiTheme.fromWire(uiTheme).wireValue,
         boardThemeName = BoardVisualTheme.fromName(boardTheme).name,
         pieceStyleName = PieceStyle.fromWire(pieceStyle).wireValue,
         cpuDifficultyName = CpuDifficulty.fromWire(cpuDifficulty).wireValue,
@@ -114,6 +117,7 @@ class UserProfileRepository(
             val payload = mapOf(
                 "displayName" to prefs.playerName.trim().take(18).ifBlank { "Jugador" },
                 "avatarId" to PlayerAvatar.fromId(prefs.avatarId).id,
+                "uiTheme" to AppUiTheme.fromWire(prefs.uiThemeName).wireValue,
                 "boardTheme" to BoardVisualTheme.fromName(prefs.boardThemeName).name,
                 "pieceStyle" to PieceStyle.fromWire(prefs.pieceStyleName).wireValue,
                 "cpuDifficulty" to CpuDifficulty.fromWire(prefs.cpuDifficultyName).wireValue,

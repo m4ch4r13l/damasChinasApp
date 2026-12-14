@@ -24,8 +24,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -53,65 +55,61 @@ import com.example.R
 import com.example.game.PlayerAvatar
 import com.example.game.PlayerInfo
 import com.example.game.StarCorner
-import com.example.ui.theme.BrassGold
-import com.example.ui.theme.BrassGoldBright
-import com.example.ui.theme.EspressoDark
-import com.example.ui.theme.PanelBottomDeep
-import com.example.ui.theme.PanelTopHighlight
-import com.example.ui.theme.TabletopCenterGlow
+import com.example.ui.theme.DamasTheme
 import com.example.viewmodel.BannerMessage
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Artisanal candlelit walnut tabletop background with subtle grain & faint brass star compass watermark.
+ * Dynamic themed tabletop background with subtle surface grain & faint star compass watermark.
  */
-fun Modifier.tabletopBackdrop(): Modifier = this.drawBehind {
-    // Deep warm vignette base
-    drawRect(
-        brush = Brush.radialGradient(
-            colors = listOf(TabletopCenterGlow, EspressoDark),
-            center = Offset(size.width * 0.5f, size.height * 0.18f),
-            radius = size.maxDimension * 0.85f
+@Composable
+fun Modifier.tabletopBackdrop(): Modifier {
+    val ui = DamasTheme.palette
+    return this.drawBehind {
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(ui.bgGlow, ui.bgApp),
+                center = Offset(size.width * 0.5f, size.height * 0.18f),
+                radius = size.maxDimension * 0.85f
+            )
         )
-    )
 
-    // Subtle fine wood/linen texture lines
-    val step = 28f
-    var y = -size.width * 0.25f
-    while (y < size.height + size.width * 0.25f) {
-        drawLine(
-            color = Color.White.copy(alpha = 0.018f),
-            start = Offset(0f, y),
-            end = Offset(size.width, y + size.width * 0.06f),
-            strokeWidth = 1.2f
+        val step = 28f
+        var y = -size.width * 0.25f
+        while (y < size.height + size.width * 0.25f) {
+            drawLine(
+                color = Color.White.copy(alpha = 0.018f),
+                start = Offset(0f, y),
+                end = Offset(size.width, y + size.width * 0.06f),
+                strokeWidth = 1.2f
+            )
+            y += step
+        }
+
+        val starCenter = Offset(size.width * 0.88f, size.height * 0.14f)
+        val outerR = size.minDimension * 0.30f
+        val innerR = outerR * 0.57f
+        val path = Path()
+        for (i in 0 until 12) {
+            val angle = (90.0 + i * 30.0) * (PI / 180.0)
+            val r = if (i % 2 == 0) outerR else innerR
+            val px = starCenter.x + (r * cos(angle)).toFloat()
+            val py = starCenter.y + (r * sin(angle)).toFloat()
+            if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+        }
+        path.close()
+        drawPath(
+            path = path,
+            color = ui.accent.copy(alpha = 0.05f),
+            style = Stroke(width = 1.5f)
         )
-        y += step
     }
-
-    // Subtle decorative brass 6-point star watermark near top-right
-    val starCenter = Offset(size.width * 0.88f, size.height * 0.14f)
-    val outerR = size.minDimension * 0.30f
-    val innerR = outerR * 0.57f
-    val path = Path()
-    for (i in 0 until 12) {
-        val angle = (90.0 + i * 30.0) * (PI / 180.0)
-        val r = if (i % 2 == 0) outerR else innerR
-        val px = starCenter.x + (r * cos(angle)).toFloat()
-        val py = starCenter.y + (r * sin(angle)).toFloat()
-        if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
-    }
-    path.close()
-    drawPath(
-        path = path,
-        color = BrassGold.copy(alpha = 0.045f),
-        style = Stroke(width = 1.5f)
-    )
 }
 
 /**
- * Handcrafted bevelled wooden panel with subtle brass hairline edge (replaces flat generic cards).
+ * Handcrafted bevelled panel adapting dynamically to the active UI palette.
  */
 @Composable
 fun ArtisanalPanel(
@@ -121,12 +119,13 @@ fun ArtisanalPanel(
     contentPadding: Dp = 16.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val ui = DamasTheme.palette
     val shape = RoundedCornerShape(cornerRadius)
     val borderBrush = Brush.verticalGradient(
         colors = if (highlighted) {
-            listOf(BrassGoldBright.copy(alpha = 0.72f), BrassGold.copy(alpha = 0.24f))
+            listOf(ui.accentBright.copy(alpha = 0.72f), ui.accent.copy(alpha = 0.24f))
         } else {
-            listOf(BrassGold.copy(alpha = 0.26f), Color.Black.copy(alpha = 0.35f))
+            listOf(ui.accent.copy(alpha = 0.28f), Color.Black.copy(alpha = 0.35f))
         }
     )
     Column(
@@ -136,9 +135,9 @@ fun ArtisanalPanel(
             .background(
                 Brush.verticalGradient(
                     colors = if (highlighted) {
-                        listOf(Color(0xFF3A281E), Color(0xFF201510))
+                        listOf(ui.bgHighlightTop, ui.bgHighlightBottom)
                     } else {
-                        listOf(PanelTopHighlight.copy(alpha = 0.82f), PanelBottomDeep.copy(alpha = 0.94f))
+                        listOf(ui.bgCardTop.copy(alpha = 0.84f), ui.bgCardBottom.copy(alpha = 0.95f))
                     }
                 )
             )
@@ -153,10 +152,11 @@ fun ArtisanalPanel(
 }
 
 /**
- * Ornamental hairline brass divider with tiny diamond centerpiece.
+ * Ornamental hairline accent divider with tiny diamond centerpiece.
  */
 @Composable
 fun BrassRuleDivider(modifier: Modifier = Modifier) {
+    val accent = DamasTheme.palette.accent
     Canvas(
         modifier = modifier
             .fillMaxWidth()
@@ -167,7 +167,7 @@ fun BrassRuleDivider(modifier: Modifier = Modifier) {
         val d = 4.dp.toPx()
         drawLine(
             brush = Brush.horizontalGradient(
-                colors = listOf(Color.Transparent, BrassGold.copy(alpha = 0.45f)),
+                colors = listOf(Color.Transparent, accent.copy(alpha = 0.48f)),
                 startX = 0f,
                 endX = cx - d * 2f
             ),
@@ -177,7 +177,7 @@ fun BrassRuleDivider(modifier: Modifier = Modifier) {
         )
         drawLine(
             brush = Brush.horizontalGradient(
-                colors = listOf(BrassGold.copy(alpha = 0.45f), Color.Transparent),
+                colors = listOf(accent.copy(alpha = 0.48f), Color.Transparent),
                 startX = cx + d * 2f,
                 endX = size.width
             ),
@@ -192,7 +192,7 @@ fun BrassRuleDivider(modifier: Modifier = Modifier) {
             lineTo(cx - d, cy)
             close()
         }
-        drawPath(diamond, color = BrassGold.copy(alpha = 0.65f))
+        drawPath(diamond, color = accent.copy(alpha = 0.68f))
     }
 }
 
@@ -248,6 +248,7 @@ fun ScreenTopHeader(
     onBack: () -> Unit,
     trailing: (@Composable () -> Unit)? = null
 ) {
+    val ui = DamasTheme.palette
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -256,8 +257,8 @@ fun ScreenTopHeader(
     ) {
         Surface(
             shape = CircleShape,
-            color = Color(0xFF281B14).copy(alpha = 0.85f),
-            border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.28f)),
+            color = ui.bgCardElevated.copy(alpha = 0.88f),
+            border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.30f)),
             modifier = Modifier.size(44.dp)
         ) {
             IconButton(
@@ -305,11 +306,12 @@ fun SegmentedModeToggle(
     onSelectRight: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val ui = DamasTheme.palette
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        color = Color(0xFF19100C),
-        border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.25f))
+        color = ui.bgCardDeep,
+        border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.26f))
     ) {
         Row(
             modifier = Modifier.padding(4.dp),
@@ -341,8 +343,9 @@ private fun SegmentTabButton(
     tag: String,
     modifier: Modifier = Modifier
 ) {
+    val ui = DamasTheme.palette
     val bgBrush = if (selected) {
-        Brush.horizontalGradient(listOf(BrassGoldBright, BrassGold))
+        Brush.horizontalGradient(listOf(ui.accentBright, ui.accent))
     } else {
         Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
     }
@@ -358,7 +361,7 @@ private fun SegmentTabButton(
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge,
-            color = if (selected) EspressoDark else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (selected) ui.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -370,8 +373,10 @@ fun LobbyPlayersCard(
     players: List<PlayerInfo>,
     localSlot: Int,
     maxSeats: Int = 6,
+    onRemoveBotSlot: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val ui = DamasTheme.palette
     ArtisanalPanel(modifier = modifier) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -385,13 +390,13 @@ fun LobbyPlayersCard(
             )
             Surface(
                 shape = CircleShape,
-                color = BrassGold.copy(alpha = 0.16f),
-                border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.35f))
+                color = ui.accent.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.35f))
             ) {
                 Text(
                     text = "${players.size} / $maxSeats",
                     style = MaterialTheme.typography.labelMedium,
-                    color = BrassGoldBright,
+                    color = ui.accentBright,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
@@ -416,25 +421,56 @@ fun LobbyPlayersCard(
                             .clip(RoundedCornerShape(14.dp))
                             .background(
                                 if (isMe) accent.copy(alpha = 0.14f)
-                                else Color(0xFF1A110D)
+                                else ui.bgCardDeep
                             )
                             .border(
                                 width = 1.dp,
-                                color = if (isMe) accent.copy(alpha = 0.62f) else BrassGold.copy(alpha = 0.14f),
+                                color = if (isMe) accent.copy(alpha = 0.62f) else ui.accent.copy(alpha = 0.16f),
                                 shape = RoundedCornerShape(14.dp)
                             )
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (player.avatarId.isNotBlank() && !player.isBot) {
-                            PlayerAvatarBadge(
-                                avatar = PlayerAvatar.fromId(player.avatarId),
-                                size = 30.dp,
-                                ringColor = accent
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
+                        val presenceColor = when (player.isOnline) {
+                            true -> ui.statusSuccess
+                            false -> ui.textSecondary.copy(alpha = 0.6f)
+                            null -> null
                         }
-                        MarbleDot(corner = player.corner, size = 20.dp)
+                        if (player.avatarId.isNotBlank() && !player.isBot) {
+                            Box {
+                                PlayerAvatarBadge(
+                                    avatar = PlayerAvatar.fromId(player.avatarId),
+                                    size = 30.dp,
+                                    ringColor = accent
+                                )
+                                if (presenceColor != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(presenceColor)
+                                            .border(1.5.dp, ui.bgCardDeep, CircleShape)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            MarbleDot(corner = player.corner, size = 20.dp)
+                        } else {
+                            Box {
+                                MarbleDot(corner = player.corner, size = 22.dp)
+                                if (presenceColor != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .size(9.dp)
+                                            .clip(CircleShape)
+                                            .background(presenceColor)
+                                            .border(1.5.dp, ui.bgCardDeep, CircleShape)
+                                    )
+                                }
+                            }
+                        }
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -444,16 +480,42 @@ fun LobbyPlayersCard(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Text(
-                                text = "Canicas ${player.corner.labelEs}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = accent.copy(alpha = 0.9f)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Canicas ${player.corner.labelEs}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = accent.copy(alpha = 0.9f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (player.isOnline != null) {
+                                    Text(
+                                        text = "·",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(if (player.isOnline) ui.statusSuccess else ui.textSecondary.copy(alpha = 0.6f))
+                                    )
+                                    Text(
+                                        text = if (player.isOnline) "En línea" else "Sin conexión",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (player.isOnline) ui.statusSuccess else ui.textSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
                         if (player.isHost) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = BrassGold.copy(alpha = 0.16f)
+                                color = ui.accent.copy(alpha = 0.16f)
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -463,23 +525,85 @@ fun LobbyPlayersCard(
                                     Icon(
                                         imageVector = Icons.Rounded.Star,
                                         contentDescription = null,
-                                        tint = BrassGoldBright,
+                                        tint = ui.accentBright,
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
                                         text = "Anfitrión",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = BrassGoldBright
+                                        color = ui.accentBright
                                     )
                                 }
                             }
                         } else if (player.isBot) {
-                            Icon(
-                                imageVector = Icons.Rounded.SmartToy,
-                                contentDescription = "CPU",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = ui.accent.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.34f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SmartToy,
+                                            contentDescription = "CPU",
+                                            tint = ui.accentBright,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "CPU",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ui.accentBright
+                                        )
+                                    }
+                                }
+                                if (onRemoveBotSlot != null) {
+                                    IconButton(
+                                        onClick = { onRemoveBotSlot(player.slot) },
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .testTag("remove_bot_slot_${player.slot}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Quitar ${player.name}",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (player.isReady != null) {
+                            val readyColor = if (player.isReady) ui.statusSuccess else ui.accent
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = readyColor.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, readyColor.copy(alpha = 0.45f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (player.isReady) Icons.Rounded.CheckCircle else Icons.Rounded.Schedule,
+                                        contentDescription = null,
+                                        tint = readyColor,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = if (player.isReady) "Listo" else "Esperando",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = readyColor
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -494,6 +618,7 @@ fun FloatingStatusBanner(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val ui = DamasTheme.palette
     AnimatedVisibility(
         visible = banner != null,
         enter = fadeIn(),
@@ -501,8 +626,8 @@ fun FloatingStatusBanner(
         modifier = modifier
     ) {
         if (banner != null) {
-            val bg = if (banner.isError) Color(0xFF471F1D) else Color(0xFF2E2018)
-            val accent = if (banner.isError) MaterialTheme.colorScheme.error else BrassGoldBright
+            val bg = if (banner.isError) ui.bgBannerError else ui.bgBannerInfo
+            val accent = if (banner.isError) ui.statusError else ui.accentBright
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()

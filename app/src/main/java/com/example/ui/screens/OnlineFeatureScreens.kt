@@ -1,7 +1,11 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.content.Intent
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,11 +31,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -44,9 +53,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -66,20 +77,30 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.example.R
 import com.example.game.AnimationSpeed
+import com.example.game.AppUiTheme
 import com.example.game.ColorAxis
+import com.example.game.CpuDifficulty
 import com.example.game.PieceStyle
 import com.example.game.PlayerAvatar
 import com.example.game.StarCorner
 import com.example.online.OnlineRoom
 import com.example.online.OnlineRoomRepository
 import com.example.online.OnlineRoomStatus
+import com.example.online.OnlineTurnWorkScheduler
+import com.example.online.RoomNotificationHelper
+import com.example.online.TurnNotificationStore
 import com.example.online.attemptAutoSignIn
 import com.example.online.authStateFlow
 import com.example.online.onGoogleSignInClicked
@@ -87,19 +108,23 @@ import com.example.online.signOutFromGoogle
 import com.example.ui.components.ArtisanalPanel
 import com.example.ui.components.BoardVisualTheme
 import com.example.ui.components.FloatingStatusBanner
+import com.example.ui.components.LobbyChatPreviewCard
 import com.example.ui.components.LobbyPlayersCard
 import com.example.ui.components.MarbleDot
+import com.example.ui.components.OnlineCpuControlsCard
+import com.example.ui.components.OnlineLobbyModeBar
 import com.example.ui.components.PlayerAvatarBadge
+import com.example.ui.components.PublicRoomsBrowserSection
+import com.example.ui.components.RoomChatBottomSheet
+import com.example.ui.components.RoomVisibilityToggleCard
 import com.example.ui.components.ScreenTopHeader
-import com.example.ui.components.SegmentedModeToggle
 import com.example.ui.components.StarColorSelectorPanel
-import com.example.ui.theme.BrassGold
-import com.example.ui.theme.BrassGoldBright
-import com.example.ui.theme.EspressoDark
-import com.example.ui.theme.SageEmerald
+import com.example.ui.theme.DamasTheme
 import com.example.viewmodel.DamasUiState
+import com.example.viewmodel.HostRoomAlert
 import com.example.viewmodel.OnlineFeatureUiState
 import com.example.viewmodel.OnlineListUiState
+import com.example.viewmodel.OnlineLobbyTab
 import com.example.viewmodel.OnlineRoomViewModel
 import com.example.viewmodel.SessionMode
 import com.google.firebase.Firebase
@@ -114,11 +139,16 @@ import com.google.firebase.firestore.FirebaseFirestore
 fun OnlineFeatureHost(
     preferredPlayerName: String,
     playerAvatar: PlayerAvatar,
+    uiTheme: AppUiTheme,
     boardTheme: BoardVisualTheme,
     pieceStyle: PieceStyle,
+    defaultCpuDifficulty: CpuDifficulty = CpuDifficulty.MEDIUM,
     animationsEnabled: Boolean,
     animationSpeed: AnimationSpeed,
     soundEnabled: Boolean,
+    pendingRoomCodeToOpen: String? = null,
+    onConsumedPendingRoomCode: () -> Unit = {},
+    onSelectUiTheme: (AppUiTheme) -> Unit,
     onSelectBoardTheme: (BoardVisualTheme) -> Unit,
     onSelectPieceStyle: (PieceStyle) -> Unit,
     onToggleSound: () -> Unit,
@@ -163,15 +193,22 @@ fun OnlineFeatureHost(
                     }
                 }
             )
+            LaunchedEffect(defaultCpuDifficulty) {
+                onlineViewModel.syncDefaultCpuDifficulty(defaultCpuDifficulty)
+            }
             OnlineAuthenticatedContent(
                 userDisplayName = user.displayName ?: user.email ?: "Cuenta Google",
                 preferredPlayerName = preferredPlayerName.ifBlank { user.displayName?.take(18) ?: "Jugador" },
                 playerAvatar = playerAvatar,
+                uiTheme = uiTheme,
                 boardTheme = boardTheme,
                 pieceStyle = pieceStyle,
                 animationsEnabled = animationsEnabled,
                 animationSpeed = animationSpeed,
                 soundEnabled = soundEnabled,
+                pendingRoomCodeToOpen = pendingRoomCodeToOpen,
+                onConsumedPendingRoomCode = onConsumedPendingRoomCode,
+                onSelectUiTheme = onSelectUiTheme,
                 onSelectBoardTheme = onSelectBoardTheme,
                 onSelectPieceStyle = onSelectPieceStyle,
                 onToggleSound = onToggleSound,
@@ -197,6 +234,7 @@ private fun OnlineAuthScreen(
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
+    val ui = DamasTheme.palette
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -253,16 +291,16 @@ private fun OnlineAuthScreen(
                                 .clip(CircleShape)
                                 .background(
                                     Brush.radialGradient(
-                                        listOf(BrassGoldBright.copy(alpha = 0.25f), Color(0xFF1A110C))
+                                        listOf(ui.accentBright.copy(alpha = 0.25f), ui.bgCardDeep)
                                     )
                                 )
-                                .border(1.5.dp, BrassGold.copy(alpha = 0.6f), CircleShape),
+                                .border(1.5.dp, ui.accent.copy(alpha = 0.6f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Public,
                                 contentDescription = null,
-                                tint = BrassGoldBright,
+                                tint = ui.accentBright,
                                 modifier = Modifier.size(34.dp)
                             )
                         }
@@ -318,8 +356,8 @@ private fun OnlineAuthScreen(
                             enabled = !isSigningIn,
                             shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = BrassGold,
-                                contentColor = EspressoDark
+                                containerColor = ui.accent,
+                                contentColor = ui.onAccent
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -330,7 +368,7 @@ private fun OnlineAuthScreen(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(22.dp),
                                     strokeWidth = 2.5.dp,
-                                    color = EspressoDark
+                                    color = ui.onAccent
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text("Conectando...", style = MaterialTheme.typography.titleMedium)
@@ -355,11 +393,15 @@ private fun OnlineAuthenticatedContent(
     userDisplayName: String,
     preferredPlayerName: String,
     playerAvatar: PlayerAvatar,
+    uiTheme: AppUiTheme,
     boardTheme: BoardVisualTheme,
     pieceStyle: PieceStyle,
     animationsEnabled: Boolean,
     animationSpeed: AnimationSpeed,
     soundEnabled: Boolean,
+    pendingRoomCodeToOpen: String? = null,
+    onConsumedPendingRoomCode: () -> Unit = {},
+    onSelectUiTheme: (AppUiTheme) -> Unit,
     onSelectBoardTheme: (BoardVisualTheme) -> Unit,
     onSelectPieceStyle: (PieceStyle) -> Unit,
     onToggleSound: () -> Unit,
@@ -377,16 +419,168 @@ private fun OnlineAuthenticatedContent(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val myRoomsState by viewModel.myRoomsState.collectAsStateWithLifecycle()
+    val publicRoomsState by viewModel.publicRoomsState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
+    LaunchedEffect(Unit) {
+        OnlineTurnWorkScheduler.ensurePeriodicTurnSync(context)
+    }
+
+    LaunchedEffect(pendingRoomCodeToOpen) {
+        if (!pendingRoomCodeToOpen.isNullOrBlank()) {
+            viewModel.openExistingRoom(pendingRoomCodeToOpen)
+            onConsumedPendingRoomCode()
+        }
+    }
+
+    var presenceNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(5_000L)
+            presenceNowMs = System.currentTimeMillis()
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> {
+                    presenceNowMs = System.currentTimeMillis()
+                    viewModel.setForegroundPresence(true)
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    viewModel.setForegroundPresence(false)
+                    val rooms = (viewModel.myRoomsState.value as? OnlineListUiState.Success)?.rooms.orEmpty()
+                    val hasOngoingRoom = viewModel.uiState.value.activeRoom != null ||
+                        rooms.any { it.parsedStatus != OnlineRoomStatus.FINISHED }
+                    if (hasOngoingRoom) {
+                        OnlineTurnWorkScheduler.ensurePeriodicTurnSync(context)
+                        OnlineTurnWorkScheduler.scheduleQuickBackgroundCheck(context)
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        viewModel.setForegroundPresence(
+            lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        )
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.setForegroundPresence(false)
+        }
+    }
+
     val activeRoom = uiState.activeRoom
-    val activeGame = activeRoom?.takeIf { it.parsedStatus != OnlineRoomStatus.WAITING }?.toGameState()
+    val activeGame = activeRoom
+        ?.takeIf { it.parsedStatus != OnlineRoomStatus.WAITING }
+        ?.toGameState(nowMs = presenceNowMs, selfActiveUid = viewModel.currentUserId)
+
+    // Keep deduplication store in sync with turns and waiting rooms currently visible in foreground.
+    LaunchedEffect(
+        activeRoom?.roomCode,
+        activeRoom?.parsedStatus,
+        activeRoom?.moveCount,
+        activeRoom?.currentTurnUid,
+        activeRoom?.totalPlayerCount,
+        activeRoom?.isReadyToStart
+    ) {
+        if (activeRoom == null) return@LaunchedEffect
+        if (activeRoom.parsedStatus == OnlineRoomStatus.PLAYING && activeRoom.currentTurnUid == viewModel.currentUserId) {
+            TurnNotificationStore.markTurnNotifiedOrSeen(context, activeRoom.roomCode, activeRoom.moveCount)
+        } else if (activeRoom.parsedStatus == OnlineRoomStatus.WAITING && activeRoom.hostUid == viewModel.currentUserId) {
+            TurnNotificationStore.setLastSeenWaitingMembers(context, activeRoom.roomCode, activeRoom.totalPlayerCount)
+            TurnNotificationStore.setWaitingReadyNotified(context, activeRoom.roomCode, activeRoom.isReadyToStart)
+        }
+    }
+
+    var hasNotifPermission by remember(context) {
+        mutableStateOf(RoomNotificationHelper.hasNotificationPermission(context))
+    }
+    var hasPromptedNotifPermission by remember { mutableStateOf(false) }
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPermission = granted || RoomNotificationHelper.hasNotificationPermission(context)
+        if (hasNotifPermission) {
+            RoomNotificationHelper.ensureChannel(context)
+        }
+    }
+
+    LaunchedEffect(activeRoom?.roomCode, activeRoom?.parsedStatus) {
+        val inOngoingRoom = activeRoom != null && activeRoom.parsedStatus != OnlineRoomStatus.FINISHED
+        if (inOngoingRoom && !hasNotifPermission && !hasPromptedNotifPermission &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        ) {
+            hasPromptedNotifPermission = true
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    LaunchedEffect(viewModel) {
+        viewModel.hostAlerts.collect { alert ->
+            when (alert) {
+                is HostRoomAlert.PlayerJoined -> {
+                    TurnNotificationStore.setLastSeenWaitingMembers(context, alert.roomCode, alert.playerCount)
+                    onPlayRoomConnectedSound()
+                    RoomNotificationHelper.notifyPlayerJoined(
+                        context = context,
+                        roomCode = alert.roomCode,
+                        playerName = alert.playerName,
+                        playerCount = alert.playerCount,
+                        maxPlayers = alert.maxPlayers,
+                        isRoomFull = alert.isRoomFull
+                    )
+                }
+                is HostRoomAlert.PlayerReady -> {
+                    if (alert.allReady) {
+                        TurnNotificationStore.setWaitingReadyNotified(context, alert.roomCode, true)
+                    }
+                    onPlayRoomConnectedSound()
+                    RoomNotificationHelper.notifyRoomReady(
+                        context = context,
+                        roomCode = alert.roomCode,
+                        playerName = alert.playerName,
+                        readyGuests = alert.readyGuests,
+                        totalGuests = alert.totalGuests,
+                        allReady = alert.allReady
+                    )
+                }
+                is HostRoomAlert.NewChatMessage -> {
+                    if (alert.inForeground) {
+                        onPlayMenuSound()
+                    } else {
+                        RoomNotificationHelper.notifyChatMessage(
+                            context = context,
+                            roomCode = alert.roomCode,
+                            senderName = alert.senderName,
+                            text = alert.text
+                        )
+                    }
+                }
+                is HostRoomAlert.YourTurn -> {
+                    if (!TurnNotificationStore.hasNotifiedOrSeenTurn(context, alert.roomCode, alert.moveCount)) {
+                        TurnNotificationStore.markTurnNotifiedOrSeen(context, alert.roomCode, alert.moveCount)
+                        onPlayRoomConnectedSound()
+                        RoomNotificationHelper.notifyYourTurn(
+                            context = context,
+                            roomCode = alert.roomCode,
+                            previousPlayerName = alert.previousPlayerName,
+                            moveCount = alert.moveCount.toInt()
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     var lastSoundRoomCode by remember { mutableStateOf<String?>(null) }
     var lastSoundStatus by remember { mutableStateOf<OnlineRoomStatus?>(null) }
     var lastSoundMemberCount by remember { mutableStateOf(0) }
+    var lastEndedSoundRoomCode by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(activeRoom?.roomCode, activeRoom?.parsedStatus, activeRoom?.memberUids?.size) {
         if (activeRoom == null) {
             lastSoundRoomCode = null
@@ -401,13 +595,18 @@ private fun OnlineAuthenticatedContent(
         if (lastSoundRoomCode != code) {
             onPlayRoomConnectedSound()
         } else {
-            if (members > lastSoundMemberCount && status == OnlineRoomStatus.WAITING) {
+            if (members > lastSoundMemberCount && status == OnlineRoomStatus.WAITING && activeRoom.hostUid != viewModel.currentUserId) {
                 onPlayRoomConnectedSound()
             }
             if (lastSoundStatus == OnlineRoomStatus.WAITING && status == OnlineRoomStatus.PLAYING) {
                 onPlayRoomConnectedSound()
             }
-            if (lastSoundStatus != OnlineRoomStatus.FINISHED && status == OnlineRoomStatus.FINISHED) {
+            if (
+                lastSoundStatus != OnlineRoomStatus.FINISHED &&
+                status == OnlineRoomStatus.FINISHED &&
+                lastEndedSoundRoomCode != code
+            ) {
+                lastEndedSoundRoomCode = code
                 if (activeRoom.winnerUid == viewModel.currentUserId) {
                     onPlayVictorySound()
                 } else {
@@ -443,6 +642,7 @@ private fun OnlineAuthenticatedContent(
             val syntheticState = DamasUiState(
                 sessionMode = SessionMode.ONLINE_CLOUD,
                 playerAvatar = playerAvatar,
+                uiTheme = uiTheme,
                 boardTheme = boardTheme,
                 pieceStyle = pieceStyle,
                 animationsEnabled = animationsEnabled,
@@ -481,17 +681,25 @@ private fun OnlineAuthenticatedContent(
                 },
                 onSurrenderMatch = viewModel::surrenderActiveMatch,
                 onTerminateMatch = viewModel::terminateActiveMatch,
+                uiTheme = uiTheme,
                 boardTheme = boardTheme,
                 pieceStyle = pieceStyle,
                 animationsEnabled = animationsEnabled,
                 animationSpeed = animationSpeed,
                 soundEnabled = soundEnabled,
+                onSelectUiTheme = onSelectUiTheme,
                 onSelectBoardTheme = onSelectBoardTheme,
                 onSelectPieceStyle = onSelectPieceStyle,
                 onToggleSound = onToggleSound,
                 onOpenSettings = onOpenProfile,
                 onHopLanded = onPlayPieceHopSound,
-                onAnimationFinished = viewModel::onBoardAnimationFinished
+                onAnimationFinished = viewModel::onBoardAnimationFinished,
+                showChatAction = true,
+                unreadChatCount = uiState.unreadChatCount,
+                onOpenChat = {
+                    onPlayMenuSound()
+                    viewModel.setChatOpen(true)
+                }
             )
         } else {
             OnlineLobbyScreen(
@@ -499,16 +707,65 @@ private fun OnlineAuthenticatedContent(
                 preferredPlayerName = preferredPlayerName,
                 playerAvatar = playerAvatar,
                 currentUserId = viewModel.currentUserId,
+                presenceNowMs = presenceNowMs,
+                hasNotifPermission = hasNotifPermission,
                 state = uiState,
                 myRoomsState = myRoomsState,
+                publicRoomsState = publicRoomsState,
                 onOpenProfile = onOpenProfile,
+                onRequestNotifPermission = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                },
+                onToggleReady = {
+                    onPlayMenuSound()
+                    viewModel.toggleMyReadyStatus()
+                },
+                onOpenChat = {
+                    onPlayMenuSound()
+                    viewModel.setChatOpen(true)
+                },
                 onSelectTab = {
                     onPlayMenuSound()
-                    viewModel.selectTab(it)
+                    viewModel.selectLobbyTab(it)
+                },
+                onSelectCreateVisibility = {
+                    onPlayMenuSound()
+                    viewModel.selectCreateVisibility(it)
+                },
+                onSelectPublicFilterPlayers = {
+                    onPlayMenuSound()
+                    viewModel.selectPublicFilterPlayers(it)
+                },
+                onSelectWaitingVisibility = {
+                    onPlayMenuSound()
+                    viewModel.setWaitingRoomVisibility(it)
+                },
+                onJoinPublicRoom = { room ->
+                    onPlayMenuSound()
+                    if (viewModel.currentUserId in room.memberUids) {
+                        viewModel.openExistingRoom(room.roomCode)
+                    } else {
+                        viewModel.joinRoomByCode(room.roomCode, preferredPlayerName, playerAvatar.id)
+                    }
+                },
+                onCreatePublicRoomShortcut = {
+                    onPlayMenuSound()
+                    viewModel.selectCreateVisibility(true)
+                    viewModel.selectLobbyTab(OnlineLobbyTab.CREATE)
                 },
                 onSelectMaxPlayers = {
                     onPlayMenuSound()
                     viewModel.selectMaxPlayers(it)
+                },
+                onSelectCreateBotCount = {
+                    onPlayMenuSound()
+                    viewModel.selectCreateBotCount(it)
+                },
+                onSelectCreateCpuDifficulty = {
+                    onPlayMenuSound()
+                    viewModel.selectCreateCpuDifficulty(it)
                 },
                 onSelectCreateAxis = {
                     onPlayMenuSound()
@@ -533,6 +790,18 @@ private fun OnlineAuthenticatedContent(
                 onSelectWaitingCorner = {
                     onPlayMenuSound()
                     viewModel.selectWaitingRoomCorner(it)
+                },
+                onSelectWaitingBotCount = {
+                    onPlayMenuSound()
+                    viewModel.setWaitingRoomBotCount(it)
+                },
+                onRemoveWaitingBot = { botUid ->
+                    onPlayMenuSound()
+                    viewModel.removeWaitingRoomBot(botUid)
+                },
+                onSelectWaitingCpuDifficulty = {
+                    onPlayMenuSound()
+                    viewModel.setWaitingRoomCpuDifficulty(it)
                 },
                 onJoinCodeChange = viewModel::updateJoinCode,
                 onCreateRoom = {
@@ -561,8 +830,12 @@ private fun OnlineAuthenticatedContent(
                 },
                 onSignOut = {
                     onPlayMenuSound()
-                    viewModel.leaveCurrentRoom()
-                    signOutFromGoogle(credentialManager, scope)
+                    scope.launch {
+                        OnlineTurnWorkScheduler.cancelAll(context)
+                        TurnNotificationStore.clearAll(context)
+                        viewModel.prepareForSignOut()
+                        signOutFromGoogle(credentialManager, scope)
+                    }
                 },
                 onBack = {
                     onPlayMenuSound()
@@ -572,6 +845,23 @@ private fun OnlineAuthenticatedContent(
                         onBackHome()
                     }
                 }
+            )
+        }
+
+        if (activeRoom != null && uiState.isChatOpen) {
+            val onlineCount = activeRoom.memberUids.count { uid ->
+                activeRoom.isMemberOnline(uid, presenceNowMs, viewModel.currentUserId)
+            }.coerceAtLeast(1)
+            RoomChatBottomSheet(
+                roomCode = activeRoom.roomCode,
+                currentUserId = viewModel.currentUserId,
+                messages = uiState.chatMessages,
+                isSending = uiState.isSendingChat,
+                onlineCount = onlineCount,
+                onSendMessage = { text ->
+                    viewModel.sendChatMessage(text, preferredPlayerName, playerAvatar.id)
+                },
+                onDismiss = { viewModel.setChatOpen(false) }
             )
         }
 
@@ -589,17 +879,33 @@ private fun OnlineLobbyScreen(
     preferredPlayerName: String,
     playerAvatar: PlayerAvatar,
     currentUserId: String,
+    presenceNowMs: Long,
+    hasNotifPermission: Boolean,
     state: OnlineFeatureUiState,
     myRoomsState: OnlineListUiState,
+    publicRoomsState: OnlineListUiState,
     onOpenProfile: () -> Unit,
-    onSelectTab: (isCreate: Boolean) -> Unit,
+    onRequestNotifPermission: () -> Unit,
+    onToggleReady: () -> Unit,
+    onOpenChat: () -> Unit,
+    onSelectTab: (OnlineLobbyTab) -> Unit,
+    onSelectCreateVisibility: (Boolean) -> Unit,
+    onSelectPublicFilterPlayers: (Int?) -> Unit,
+    onSelectWaitingVisibility: (Boolean) -> Unit,
+    onJoinPublicRoom: (OnlineRoom) -> Unit,
+    onCreatePublicRoomShortcut: () -> Unit,
     onSelectMaxPlayers: (Int) -> Unit,
+    onSelectCreateBotCount: (Int) -> Unit,
+    onSelectCreateCpuDifficulty: (CpuDifficulty) -> Unit,
     onSelectCreateAxis: (ColorAxis) -> Unit,
     onSelectCreateTriangleFor3: (Boolean) -> Unit,
     onSelectCreateCorner: (StarCorner) -> Unit,
     onSelectWaitingAxis: (ColorAxis) -> Unit,
     onSelectWaitingTriangleFor3: (Boolean) -> Unit,
     onSelectWaitingCorner: (StarCorner) -> Unit,
+    onSelectWaitingBotCount: (Int) -> Unit,
+    onRemoveWaitingBot: (String) -> Unit,
+    onSelectWaitingCpuDifficulty: (CpuDifficulty) -> Unit,
     onJoinCodeChange: (String) -> Unit,
     onCreateRoom: () -> Unit,
     onJoinRoom: () -> Unit,
@@ -611,6 +917,7 @@ private fun OnlineLobbyScreen(
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
+    val ui = DamasTheme.palette
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
 
@@ -643,13 +950,13 @@ private fun OnlineLobbyScreen(
                             PlayerAvatarBadge(
                                 avatar = playerAvatar,
                                 size = 38.dp,
-                                ringColor = BrassGoldBright
+                                ringColor = ui.accentBright
                             )
                         }
                         Surface(
                             shape = CircleShape,
-                            color = Color(0xFF281B14),
-                            border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.35f)),
+                            color = ui.bgCardElevated,
+                            border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.35f)),
                             modifier = Modifier.size(44.dp)
                         ) {
                             IconButton(
@@ -661,7 +968,7 @@ private fun OnlineLobbyScreen(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.Logout,
                                     contentDescription = "Cerrar sesión de Google",
-                                    tint = BrassGold
+                                    tint = ui.accent
                                 )
                             }
                         }
@@ -672,7 +979,17 @@ private fun OnlineLobbyScreen(
             val waitingRoom = state.activeRoom
             if (waitingRoom != null) {
                 val isHost = waitingRoom.hostUid == currentUserId
-                val players = waitingRoom.parsedPlayers.map { it.toPlayerInfo() }
+                val players = waitingRoom.parsedPlayers.map { rec ->
+                    rec.toPlayerInfo(
+                        isOnline = waitingRoom.isMemberOnline(
+                            uid = rec.uid,
+                            nowMs = presenceNowMs,
+                            selfActiveUid = currentUserId
+                        ),
+                        isReady = waitingRoom.isMemberReady(rec.uid)
+                    )
+                }
+                val amReady = waitingRoom.parsedReadyMap[currentUserId] == true
                 val localRecord = waitingRoom.parsedPlayers.firstOrNull { it.uid == currentUserId }
                 val localSlot = localRecord?.slot?.toInt() ?: 0
                 val myCorner = StarCorner.fromId(localRecord?.cornerId?.toInt() ?: 0)
@@ -696,22 +1013,60 @@ private fun OnlineLobbyScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(
-                                text = "CÓDIGO DE SALA",
-                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp),
-                                color = BrassGold
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "CÓDIGO DE SALA",
+                                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp),
+                                    color = ui.accent
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (waitingRoom.isPublic) ui.statusSuccess.copy(alpha = 0.20f) else ui.accent.copy(alpha = 0.16f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (waitingRoom.isPublic) ui.statusSuccess.copy(alpha = 0.65f) else ui.accent.copy(alpha = 0.45f)
+                                    )
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (waitingRoom.isPublic) Icons.Rounded.Public else Icons.Rounded.Lock,
+                                            contentDescription = null,
+                                            tint = if (waitingRoom.isPublic) ui.statusSuccess else ui.accentBright,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = if (waitingRoom.isPublic) "PÚBLICA" else "PRIVADA",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = 0.8.sp
+                                            ),
+                                            color = if (waitingRoom.isPublic) ui.statusSuccess else ui.accentBright
+                                        )
+                                    }
+                                }
+                            }
                             Text(
                                 text = waitingRoom.roomCode,
                                 style = MaterialTheme.typography.displaySmall.copy(
                                     letterSpacing = 6.sp,
                                     fontWeight = FontWeight.Bold
                                 ),
-                                color = BrassGoldBright,
+                                color = ui.accentBright,
                                 modifier = Modifier.testTag("online_room_code_text")
                             )
                             Text(
-                                text = "Comparte este código para invitar desde cualquier red.",
+                                text = if (waitingRoom.isPublic) {
+                                    "Visible en Salas Públicas y también accesible con este código."
+                                } else {
+                                    "Comparte este código para invitar desde cualquier red."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
@@ -725,7 +1080,7 @@ private fun OnlineLobbyScreen(
                                         clipboard.setText(AnnotatedString(waitingRoom.roomCode))
                                     },
                                     shape = RoundedCornerShape(14.dp),
-                                    border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.5f)),
+                                    border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.5f)),
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(48.dp)
@@ -737,7 +1092,8 @@ private fun OnlineLobbyScreen(
                                 }
                                 Button(
                                     onClick = {
-                                        val shareText = "¡Únete a mi partida de Damas Chinas online! Código de sala: ${waitingRoom.roomCode}"
+                                        val kind = if (waitingRoom.isPublic) "sala pública" else "sala privada"
+                                        val shareText = "¡Únete a mi $kind de Damas Chinas online! Código: ${waitingRoom.roomCode}"
                                         val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                             type = "text/plain"
                                             putExtra(Intent.EXTRA_TEXT, shareText)
@@ -746,8 +1102,8 @@ private fun OnlineLobbyScreen(
                                     },
                                     shape = RoundedCornerShape(14.dp),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = BrassGold,
-                                        contentColor = EspressoDark
+                                        containerColor = ui.accent,
+                                        contentColor = ui.onAccent
                                     ),
                                     modifier = Modifier
                                         .weight(1f)
@@ -765,6 +1121,13 @@ private fun OnlineLobbyScreen(
                         }
                     }
 
+                    RoomVisibilityToggleCard(
+                        isPublic = waitingRoom.isPublic,
+                        canToggle = isHost,
+                        enabled = !state.isBusy,
+                        onSelectPublic = onSelectWaitingVisibility
+                    )
+
                     StarColorSelectorPanel(
                         playerCount = waitingRoom.maxPlayers.toInt(),
                         activeCorners = activeCorners,
@@ -779,10 +1142,148 @@ private fun OnlineLobbyScreen(
                     LobbyPlayersCard(
                         players = players,
                         localSlot = localSlot,
-                        maxSeats = waitingRoom.maxPlayers.toInt()
+                        maxSeats = waitingRoom.maxPlayers.toInt(),
+                        onRemoveBotSlot = if (isHost) { slot ->
+                            waitingRoom.parsedPlayers
+                                .firstOrNull { it.bot && it.slot.toInt() == slot }
+                                ?.let { onRemoveWaitingBot(it.uid) }
+                        } else null
                     )
 
-                    if (!isHost) {
+                    if (isHost) {
+                        OnlineCpuControlsCard(
+                            botCount = waitingRoom.botCount,
+                            maxBotsAllowed = waitingRoom.maxBotsAllowedNow,
+                            maxPlayers = waitingRoom.maxPlayers.toInt(),
+                            humanCount = waitingRoom.memberUids.size,
+                            cpuDifficulty = waitingRoom.parsedCpuDifficulty,
+                            isInWaitingRoom = true,
+                            enabled = !state.isBusy,
+                            onSelectBotCount = onSelectWaitingBotCount,
+                            onSelectCpuDifficulty = onSelectWaitingCpuDifficulty
+                        )
+                    } else if (waitingRoom.botCount > 0) {
+                        ArtisanalPanel(highlighted = false, contentPadding = 12.dp) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SmartToy,
+                                    contentDescription = null,
+                                    tint = ui.accentBright,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "El anfitrión agregó ${waitingRoom.botCount} CPU · Nivel ${waitingRoom.parsedCpuDifficulty.labelEs}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    LobbyChatPreviewCard(
+                        messages = state.chatMessages,
+                        unreadCount = state.unreadChatCount,
+                        onOpenChat = onOpenChat
+                    )
+
+                    if (isHost) {
+                        val readyGuests = waitingRoom.readyGuestCount
+                        val totalGuests = waitingRoom.guestUids.size
+                        val botCount = waitingRoom.botCount
+                        val isReadyToStart = waitingRoom.isReadyToStart
+                        ArtisanalPanel(
+                            highlighted = isReadyToStart,
+                            contentPadding = 14.dp
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isReadyToStart) Icons.Rounded.CheckCircle else Icons.Rounded.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = if (isReadyToStart) ui.statusSuccess else ui.accentBright,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = when {
+                                            isReadyToStart && totalGuests == 0 && botCount > 0 -> "¡Sala lista con $botCount CPU!"
+                                            isReadyToStart -> "¡Sala lista para jugar!"
+                                            totalGuests == 0 -> "Alertas de anfitrión activas"
+                                            else -> "Invitados listos: $readyGuests / $totalGuests"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = if (isReadyToStart) ui.statusSuccess else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = when {
+                                            isReadyToStart && totalGuests == 0 && botCount > 0 -> "Puedes iniciar ahora o esperar a que se unan amigos con el código."
+                                            isReadyToStart -> "Todos los jugadores confirmaron estar listos. Ya puedes iniciar."
+                                            totalGuests == 0 -> "Te avisaremos en cuanto alguien se una o marque estar listo."
+                                            else -> "Te notificaremos cuando los demás marquen Listo, o puedes iniciar ahora."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (!hasNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                OutlinedButton(
+                                    onClick = onRequestNotifPermission,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.5f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp)
+                                        .testTag("online_enable_notifications_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.NotificationsActive,
+                                        contentDescription = null,
+                                        tint = ui.accentBright,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Activar notificaciones del sistema",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = ui.accentBright
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = onToggleReady,
+                            enabled = !state.isBusy,
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (amReady) ui.statusSuccess else ui.accent,
+                                contentColor = ui.onAccent
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("online_ready_toggle_button")
+                        ) {
+                            Icon(
+                                imageVector = if (amReady) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (amReady) "¡Listo para jugar! (toca para cambiar)" else "Marcarme como listo",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+
                         ArtisanalPanel(highlighted = false, contentPadding = 14.dp) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -791,13 +1292,41 @@ private fun OnlineLobbyScreen(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(20.dp),
                                     strokeWidth = 2.5.dp,
-                                    color = BrassGoldBright
+                                    color = ui.accentBright
                                 )
                                 Text(
-                                    text = "Esperando a que el anfitrión inicie...",
+                                    text = if (amReady)
+                                        "Avisamos al anfitrión que estás listo. Esperando inicio..."
+                                    else
+                                        "Elige tu color y toca «Marcarme como listo» para avisar al anfitrión.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
+                            }
+                            if (!hasNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                OutlinedButton(
+                                    onClick = onRequestNotifPermission,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.5f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("online_guest_enable_notifications_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.NotificationsActive,
+                                        contentDescription = null,
+                                        tint = ui.accentBright,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Activar avisos cuando sea tu turno",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = ui.accentBright
+                                    )
+                                }
                             }
                         }
                     }
@@ -805,7 +1334,7 @@ private fun OnlineLobbyScreen(
                     OutlinedButton(
                         onClick = onLeaveWaitingRoom,
                         shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.42f)),
+                        border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.42f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
@@ -819,13 +1348,14 @@ private fun OnlineLobbyScreen(
                 }
 
                 if (isHost) {
+                    val readyToGo = waitingRoom.isReadyToStart
                     Button(
                         onClick = onStartMatch,
                         enabled = players.size >= 2 && !state.isBusy,
                         shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = BrassGold,
-                            contentColor = EspressoDark
+                            containerColor = if (readyToGo) ui.statusSuccess else ui.accent,
+                            contentColor = ui.onAccent
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -836,14 +1366,20 @@ private fun OnlineLobbyScreen(
                         Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (players.size >= 2)
-                                "Iniciar partida (${players.size}/${waitingRoom.maxPlayers})"
-                            else "Esperando al menos 1 jugador...",
+                            text = when {
+                                readyToGo -> "¡Sala lista! Iniciar partida (${players.size}/${waitingRoom.maxPlayers})"
+                                players.size >= 2 -> "Iniciar partida (${players.size}/${waitingRoom.maxPlayers})"
+                                else -> "Esperando al menos 1 jugador..."
+                            },
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                         )
                     }
                 }
             } else {
+                val openPublicCount = (publicRoomsState as? OnlineListUiState.Success)
+                    ?.rooms
+                    ?.count { it.openSeatCount > 0 || currentUserId in it.memberUids }
+                    ?: 0
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -851,161 +1387,260 @@ private fun OnlineLobbyScreen(
                         .padding(horizontal = 20.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    SegmentedModeToggle(
-                        leftLabel = "Crear sala",
-                        rightLabel = "Unirse con código",
-                        isLeftSelected = state.tabIsCreate,
-                        onSelectLeft = { onSelectTab(true) },
-                        onSelectRight = { onSelectTab(false) }
+                    OnlineLobbyModeBar(
+                        selectedTab = state.lobbyTab,
+                        openPublicCount = openPublicCount,
+                        onSelectTab = onSelectTab
                     )
 
-                    if (state.tabIsCreate) {
-                        val createConfig = state.createColorConfig
-                        ArtisanalPanel(contentPadding = 16.dp) {
-                            Text(
-                                text = "Cupo de la sala",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
+                    when (state.lobbyTab) {
+                        OnlineLobbyTab.PUBLIC_ROOMS -> {
+                            PublicRoomsBrowserSection(
+                                publicRoomsState = publicRoomsState,
+                                currentUserId = currentUserId,
+                                presenceNowMs = presenceNowMs,
+                                selectedFilterPlayers = state.publicFilterPlayers,
+                                isBusy = state.isBusy,
+                                onSelectFilterPlayers = onSelectPublicFilterPlayers,
+                                onJoinPublicRoom = onJoinPublicRoom,
+                                onCreatePublicRoomShortcut = onCreatePublicRoomShortcut
                             )
-                            Text(
-                                text = "Jugarás como \"$preferredPlayerName\"",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+
+                        OnlineLobbyTab.CREATE -> {
+                            val createConfig = state.createColorConfig
+
+                            RoomVisibilityToggleCard(
+                                isPublic = state.createIsPublic,
+                                canToggle = true,
+                                enabled = !state.isBusy,
+                                onSelectPublic = onSelectCreateVisibility
                             )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                listOf(2, 3, 4, 6).forEach { count ->
-                                    val selected = createConfig.playerCount == count
-                                    val shape = RoundedCornerShape(14.dp)
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .clip(shape)
-                                            .background(
-                                                brush = if (selected) {
-                                                    Brush.horizontalGradient(listOf(BrassGoldBright, BrassGold))
-                                                } else {
-                                                    Brush.horizontalGradient(listOf(Color(0xFF1A110C), Color(0xFF1A110C)))
-                                                }
+
+                            ArtisanalPanel(contentPadding = 16.dp) {
+                                Text(
+                                    text = "Cupo de la sala",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Jugarás como \"$preferredPlayerName\"",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    listOf(2, 3, 4, 6).forEach { count ->
+                                        val selected = createConfig.playerCount == count
+                                        val shape = RoundedCornerShape(14.dp)
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .clip(shape)
+                                                .background(
+                                                    brush = if (selected) {
+                                                        Brush.horizontalGradient(listOf(ui.accentBright, ui.accent))
+                                                    } else {
+                                                        Brush.horizontalGradient(listOf(ui.bgCardDeep, ui.bgCardDeep))
+                                                    }
+                                                )
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = if (selected) ui.accentBright else ui.accent.copy(alpha = 0.25f),
+                                                    shape = shape
+                                                )
+                                                .clickable { onSelectMaxPlayers(count) }
+                                                .testTag("online_max_$count"),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "$count",
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = if (selected) ui.onAccent else MaterialTheme.colorScheme.onSurface
                                             )
-                                            .border(
-                                                width = 1.dp,
-                                                color = if (selected) BrassGoldBright else BrassGold.copy(alpha = 0.25f),
-                                                shape = shape
-                                            )
-                                            .clickable { onSelectMaxPlayers(count) }
-                                            .testTag("online_max_$count"),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = "$count",
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = if (selected) EspressoDark else MaterialTheme.colorScheme.onSurface
-                                        )
+                                        }
                                     }
                                 }
                             }
-                        }
 
-                        StarColorSelectorPanel(
-                            playerCount = createConfig.playerCount,
-                            activeCorners = createConfig.activeCornersClockwise(),
-                            myCorner = createConfig.effectivePreferredCorner(),
-                            seatLabels = mapOf(createConfig.effectivePreferredCorner() to preferredPlayerName),
-                            canChangeLines = true,
-                            onSelectAxis = onSelectCreateAxis,
-                            onSelectTriangleFor3 = onSelectCreateTriangleFor3,
-                            onSelectCorner = onSelectCreateCorner
-                        )
+                            OnlineCpuControlsCard(
+                                botCount = state.createBotCount,
+                                maxBotsAllowed = (createConfig.playerCount - 1).coerceAtLeast(0),
+                                maxPlayers = createConfig.playerCount,
+                                humanCount = 1,
+                                cpuDifficulty = state.createCpuDifficulty,
+                                isInWaitingRoom = false,
+                                enabled = !state.isBusy,
+                                onSelectBotCount = onSelectCreateBotCount,
+                                onSelectCpuDifficulty = onSelectCreateCpuDifficulty
+                            )
 
-                        Button(
-                            onClick = onCreateRoom,
-                            enabled = !state.isBusy,
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = BrassGold,
-                                contentColor = EspressoDark
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                                .testTag("online_create_room_button")
-                        ) {
-                            if (state.isBusy) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.5.dp,
-                                    color = EspressoDark
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text("Creando sala...", style = MaterialTheme.typography.titleMedium)
-                            } else {
-                                Icon(Icons.Rounded.Public, contentDescription = null)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Crear sala como ${createConfig.effectivePreferredCorner().labelEs}",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                                )
-                            }
-                        }
-                    } else {
-                        ArtisanalPanel(contentPadding = 18.dp) {
-                            Text(
-                                text = "Ingresar código",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
+                            StarColorSelectorPanel(
+                                playerCount = createConfig.playerCount,
+                                activeCorners = createConfig.activeCornersClockwise(),
+                                myCorner = createConfig.effectivePreferredCorner(),
+                                seatLabels = mapOf(createConfig.effectivePreferredCorner() to preferredPlayerName),
+                                canChangeLines = true,
+                                onSelectAxis = onSelectCreateAxis,
+                                onSelectTriangleFor3 = onSelectCreateTriangleFor3,
+                                onSelectCorner = onSelectCreateCorner
                             )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            OutlinedTextField(
-                                value = state.joinCodeInput,
-                                onValueChange = onJoinCodeChange,
-                                label = { Text("Código de 6 caracteres") },
-                                placeholder = { Text("Ej. K7M9P2") },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.VpnKey,
-                                        contentDescription = null,
-                                        tint = BrassGold
-                                    )
-                                },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("online_join_code_input")
-                            )
-                            Spacer(modifier = Modifier.height(14.dp))
+
                             Button(
-                                onClick = onJoinRoom,
-                                enabled = !state.isBusy && state.joinCodeInput.length == 6,
-                                shape = RoundedCornerShape(14.dp),
+                                onClick = onCreateRoom,
+                                enabled = !state.isBusy,
+                                shape = RoundedCornerShape(16.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = BrassGold,
-                                    contentColor = EspressoDark
+                                    containerColor = if (state.createIsPublic) ui.statusSuccess else ui.accent,
+                                    contentColor = ui.onAccent
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(52.dp)
-                                    .testTag("online_join_room_button")
+                                    .height(54.dp)
+                                    .testTag("online_create_room_button")
                             ) {
                                 if (state.isBusy) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(20.dp),
                                         strokeWidth = 2.5.dp,
-                                        color = EspressoDark
+                                        color = ui.onAccent
                                     )
                                     Spacer(modifier = Modifier.width(10.dp))
-                                    Text("Entrando...", style = MaterialTheme.typography.titleMedium)
+                                    Text("Creando sala...", style = MaterialTheme.typography.titleMedium)
                                 } else {
+                                    Icon(
+                                        imageVector = if (state.createIsPublic) Icons.Rounded.Public else Icons.Rounded.Lock,
+                                        contentDescription = null
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Unirse a la sala",
+                                        text = if (state.createIsPublic) {
+                                            "Crear sala pública · ${createConfig.effectivePreferredCorner().labelEs}"
+                                        } else {
+                                            "Crear sala privada · ${createConfig.effectivePreferredCorner().labelEs}"
+                                        },
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                                     )
                                 }
+                            }
+                        }
+
+                        OnlineLobbyTab.JOIN_CODE -> {
+                            ArtisanalPanel(contentPadding = 18.dp) {
+                                Text(
+                                    text = "Ingresar código",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Funciona para salas privadas y también para salas públicas.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                OutlinedTextField(
+                                    value = state.joinCodeInput,
+                                    onValueChange = onJoinCodeChange,
+                                    label = { Text("Código de 6 caracteres") },
+                                    placeholder = { Text("Ej. K7M9P2") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.VpnKey,
+                                            contentDescription = null,
+                                            tint = ui.accent
+                                        )
+                                    },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("online_join_code_input")
+                                )
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Button(
+                                    onClick = onJoinRoom,
+                                    enabled = !state.isBusy && state.joinCodeInput.length == 6,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = ui.accent,
+                                        contentColor = ui.onAccent
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp)
+                                        .testTag("online_join_room_button")
+                                ) {
+                                    if (state.isBusy) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(20.dp),
+                                            strokeWidth = 2.5.dp,
+                                            color = ui.onAccent
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text("Entrando...", style = MaterialTheme.typography.titleMedium)
+                                    } else {
+                                        Text(
+                                            text = "Unirse a la sala",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (!hasNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        ArtisanalPanel(highlighted = false, contentPadding = 14.dp) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = ui.accentBright,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Avisos de turno en segundo plano",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Recibe una notificación cuando te toque mover aunque cierres la app.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = onRequestNotifPermission,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("online_lobby_enable_notifications_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = ui.accentBright,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Activar avisos de turno",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = ui.accentBright
+                                )
                             }
                         }
                     }
@@ -1013,6 +1648,7 @@ private fun OnlineLobbyScreen(
                     MyOnlineRoomsCard(
                         roomsState = myRoomsState,
                         currentUserId = currentUserId,
+                        presenceNowMs = presenceNowMs,
                         onOpenRoom = onOpenExistingRoom,
                         onDeleteRoom = onDeleteRoom
                     )
@@ -1026,9 +1662,11 @@ private fun OnlineLobbyScreen(
 private fun MyOnlineRoomsCard(
     roomsState: OnlineListUiState,
     currentUserId: String,
+    presenceNowMs: Long,
     onOpenRoom: (String) -> Unit,
     onDeleteRoom: (OnlineRoom) -> Unit
 ) {
+    val ui = DamasTheme.palette
     ArtisanalPanel(contentPadding = 16.dp) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1037,7 +1675,7 @@ private fun MyOnlineRoomsCard(
             Icon(
                 imageVector = Icons.Rounded.AccountCircle,
                 contentDescription = null,
-                tint = BrassGoldBright,
+                tint = ui.accentBright,
                 modifier = Modifier.size(20.dp)
             )
             Text(
@@ -1058,7 +1696,7 @@ private fun MyOnlineRoomsCard(
                     CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 2.dp,
-                        color = BrassGoldBright
+                        color = ui.accentBright
                     )
                     Text(
                         text = "Cargando salas...",
@@ -1088,6 +1726,7 @@ private fun MyOnlineRoomsCard(
                             OnlineRoomListItem(
                                 room = room,
                                 currentUserId = currentUserId,
+                                presenceNowMs = presenceNowMs,
                                 onClick = { onOpenRoom(room.roomCode) },
                                 onDelete = if (room.hostUid == currentUserId && room.parsedStatus != OnlineRoomStatus.PLAYING) {
                                     { onDeleteRoom(room) }
@@ -1105,27 +1744,33 @@ private fun MyOnlineRoomsCard(
 private fun OnlineRoomListItem(
     room: OnlineRoom,
     currentUserId: String,
+    presenceNowMs: Long,
     onClick: () -> Unit,
     onDelete: (() -> Unit)? = null
 ) {
+    val ui = DamasTheme.palette
     val myPlayer = room.parsedPlayers.firstOrNull { it.uid == currentUserId }?.toPlayerInfo()
+    val hostRoomReady = room.hostUid == currentUserId && room.isReadyToStart
     val statusBadge = when {
-        room.parsedStatus == OnlineRoomStatus.WAITING -> "Esperando (${room.memberUids.size}/${room.maxPlayers})"
+        hostRoomReady -> "¡Lista! (${room.totalPlayerCount}/${room.maxPlayers})"
+        room.parsedStatus == OnlineRoomStatus.WAITING -> "Esperando (${room.totalPlayerCount}/${room.maxPlayers})"
         room.parsedStatus == OnlineRoomStatus.PLAYING -> if (room.currentTurnUid == currentUserId) "Tu turno" else "En juego"
         room.isResigned -> "Rendición"
         else -> "Finalizada"
     }
-    val highlightTurn = room.parsedStatus == OnlineRoomStatus.PLAYING && room.currentTurnUid == currentUserId
+    val onlineOthers = room.onlineOtherCount(currentUserId, presenceNowMs)
+    val showPresenceMeta = room.parsedStatus != OnlineRoomStatus.FINISHED && room.memberUids.size > 1
+    val highlightTurn = hostRoomReady || (room.parsedStatus == OnlineRoomStatus.PLAYING && room.currentTurnUid == currentUserId)
     val shape = RoundedCornerShape(14.dp)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(Color(0xFF1A110C))
+            .background(ui.bgCardDeep)
             .border(
                 width = if (highlightTurn) 1.5.dp else 1.dp,
-                color = if (highlightTurn) SageEmerald else BrassGold.copy(alpha = 0.24f),
+                color = if (highlightTurn) ui.statusSuccess else ui.accent.copy(alpha = 0.24f),
                 shape = shape
             )
             .clickable(onClick = onClick)
@@ -1138,11 +1783,45 @@ private fun OnlineRoomListItem(
             Spacer(modifier = Modifier.width(10.dp))
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "Sala ${room.roomCode}",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "Sala ${room.roomCode}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (room.parsedStatus == OnlineRoomStatus.WAITING) {
+                    Icon(
+                        imageVector = if (room.isPublic) Icons.Rounded.Public else Icons.Rounded.Lock,
+                        contentDescription = if (room.isPublic) "Sala pública" else "Sala privada",
+                        tint = if (room.isPublic) ui.statusSuccess else ui.accent.copy(alpha = 0.78f),
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+                if (showPresenceMeta) {
+                    val hasOnline = onlineOthers > 0
+                    val dotColor = if (hasOnline) ui.statusSuccess else ui.textSecondary.copy(alpha = 0.65f)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                        )
+                        Text(
+                            text = if (hasOnline) "$onlineOthers en línea" else "Sin conexión",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                            color = if (hasOnline) ui.statusSuccess else ui.textSecondary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
             Text(
                 text = room.parsedPlayers.joinToString(" · ") { it.name },
                 style = MaterialTheme.typography.bodySmall,
@@ -1153,16 +1832,16 @@ private fun OnlineRoomListItem(
         }
         Surface(
             shape = RoundedCornerShape(10.dp),
-            color = if (highlightTurn) SageEmerald.copy(alpha = 0.18f) else Color(0xFF281C15),
+            color = if (highlightTurn) ui.statusSuccess.copy(alpha = 0.18f) else ui.bgCardElevated,
             border = BorderStroke(
                 1.dp,
-                if (highlightTurn) SageEmerald.copy(alpha = 0.5f) else BrassGold.copy(alpha = 0.25f)
+                if (highlightTurn) ui.statusSuccess.copy(alpha = 0.5f) else ui.accent.copy(alpha = 0.25f)
             )
         ) {
             Text(
                 text = statusBadge,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (highlightTurn) SageEmerald else BrassGold,
+                color = if (highlightTurn) ui.statusSuccess else ui.accent,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
             )
         }

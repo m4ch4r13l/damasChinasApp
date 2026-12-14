@@ -17,23 +17,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Animation
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -46,8 +47,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,27 +56,27 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.BuildConfig
+import com.example.R
 import com.example.game.AnimationSpeed
+import com.example.game.AppUiTheme
 import com.example.game.CpuDifficulty
 import com.example.game.PieceStyle
 import com.example.game.PlayerAvatar
-import com.example.game.StarCorner
 import com.example.ui.components.BoardVisualTheme
 import com.example.ui.components.BrassRuleDivider
-import com.example.ui.components.PieceStylePreview
+import com.example.ui.components.CategorizedBoardThemeSection
+import com.example.ui.components.CategorizedPieceStyleSection
 import com.example.ui.components.PlayerAvatarBadge
-import com.example.ui.theme.BrassGold
-import com.example.ui.theme.BrassGoldBright
-import com.example.ui.theme.EspressoDark
-import com.example.ui.theme.PanelBottomDeep
-import com.example.ui.theme.PanelTopHighlight
-import com.example.ui.theme.SageEmerald
+import com.example.ui.components.UiThemeSelectorSection
+import com.example.ui.theme.DamasTheme
 import kotlin.math.roundToInt
 
 @Composable
 fun ProfileCustomizationDialog(
     playerName: String,
     selectedAvatar: PlayerAvatar,
+    selectedUiTheme: AppUiTheme,
     selectedBoardTheme: BoardVisualTheme,
     selectedPieceStyle: PieceStyle,
     selectedCpuDifficulty: CpuDifficulty,
@@ -84,8 +85,11 @@ fun ProfileCustomizationDialog(
     soundEnabled: Boolean,
     soundVolume: Float,
     isCloudProfileSynced: Boolean,
+    updateCheckInProgress: Boolean = false,
+    updateStatusMessage: String? = null,
     onPlayerNameChange: (String) -> Unit,
     onSelectAvatar: (PlayerAvatar) -> Unit,
+    onSelectUiTheme: (AppUiTheme) -> Unit,
     onSelectBoardTheme: (BoardVisualTheme) -> Unit,
     onSelectPieceStyle: (PieceStyle) -> Unit,
     onSelectCpuDifficulty: (CpuDifficulty) -> Unit,
@@ -94,8 +98,10 @@ fun ProfileCustomizationDialog(
     onSoundEnabledChange: (Boolean) -> Unit,
     onSoundVolumeChange: (Float) -> Unit,
     onPreviewSound: () -> Unit,
+    onCheckForUpdates: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
+    val ui = DamasTheme.palette
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -108,12 +114,12 @@ fun ProfileCustomizationDialog(
                 .widthIn(max = 560.dp)
                 .clip(shape)
                 .background(
-                    Brush.verticalGradient(listOf(PanelTopHighlight, PanelBottomDeep))
+                    Brush.verticalGradient(listOf(ui.bgCardTop, ui.bgCardBottom))
                 )
                 .border(
                     width = 1.4.dp,
                     brush = Brush.verticalGradient(
-                        listOf(BrassGoldBright.copy(alpha = 0.72f), BrassGold.copy(alpha = 0.22f))
+                        listOf(ui.accentBright.copy(alpha = 0.72f), ui.accent.copy(alpha = 0.22f))
                     ),
                     shape = shape
                 )
@@ -128,14 +134,14 @@ fun ProfileCustomizationDialog(
                 PlayerAvatarBadge(
                     avatar = selectedAvatar,
                     size = 44.dp,
-                    ringColor = BrassGoldBright
+                    ringColor = ui.accentBright
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Perfil y Ajustes",
                         style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = ui.textPrimary
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -144,14 +150,14 @@ fun ProfileCustomizationDialog(
                         Icon(
                             imageVector = if (isCloudProfileSynced) Icons.Rounded.CloudDone else Icons.Rounded.Smartphone,
                             contentDescription = null,
-                            tint = if (isCloudProfileSynced) SageEmerald else BrassGold,
+                            tint = if (isCloudProfileSynced) ui.statusSuccess else ui.accent,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = if (isCloudProfileSynced) "Guardado en tu cuenta Google"
                             else "Guardado en este dispositivo",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (isCloudProfileSynced) SageEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (isCloudProfileSynced) ui.statusSuccess else ui.textSecondary
                         )
                     }
                 }
@@ -164,7 +170,7 @@ fun ProfileCustomizationDialog(
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Cerrar ajustes",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = ui.textSecondary
                     )
                 }
             }
@@ -178,13 +184,14 @@ fun ProfileCustomizationDialog(
                     .padding(horizontal = 18.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
+                // 1. Animation & Audio Settings
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionLabel("AJUSTES DE ANIMACIÓN Y SONIDO")
 
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = Color(0xFF1A110C),
-                        border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.20f)),
+                        color = ui.bgCardDeep,
+                        border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.20f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -200,7 +207,7 @@ fun ProfileCustomizationDialog(
                                 Icon(
                                     imageVector = Icons.Rounded.Animation,
                                     contentDescription = null,
-                                    tint = BrassGoldBright,
+                                    tint = ui.accentBright,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
@@ -208,21 +215,21 @@ fun ProfileCustomizationDialog(
                                     Text(
                                         text = "Animación de fichas",
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        color = ui.textPrimary
                                     )
                                     Text(
                                         text = if (animationsEnabled) "Salto a salto con arco suave"
                                         else "Desactivada (movimiento instantáneo)",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = ui.textSecondary
                                     )
                                 }
                                 Switch(
                                     checked = animationsEnabled,
                                     onCheckedChange = onAnimationsEnabledChange,
                                     colors = SwitchDefaults.colors(
-                                        checkedThumbColor = EspressoDark,
-                                        checkedTrackColor = BrassGoldBright
+                                        checkedThumbColor = ui.onAccent,
+                                        checkedTrackColor = ui.accentBright
                                     ),
                                     modifier = Modifier.testTag("settings_animations_switch")
                                 )
@@ -242,12 +249,12 @@ fun ProfileCustomizationDialog(
                                                 .heightIn(min = 44.dp)
                                                 .clip(pillShape)
                                                 .background(
-                                                    if (selected) Brush.horizontalGradient(listOf(BrassGoldBright, BrassGold))
-                                                    else Brush.horizontalGradient(listOf(Color(0xFF241812), Color(0xFF241812)))
+                                                    if (selected) Brush.horizontalGradient(listOf(ui.accentBright, ui.accent))
+                                                    else Brush.horizontalGradient(listOf(ui.bgCardElevated, ui.bgCardElevated))
                                                 )
                                                 .border(
                                                     width = 1.dp,
-                                                    color = if (selected) BrassGoldBright else BrassGold.copy(alpha = 0.22f),
+                                                    color = if (selected) ui.accentBright else ui.accent.copy(alpha = 0.22f),
                                                     shape = pillShape
                                                 )
                                                 .clickable { onSelectAnimationSpeed(speed) }
@@ -257,7 +264,7 @@ fun ProfileCustomizationDialog(
                                             Text(
                                                 text = speed.labelEs,
                                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                                color = if (selected) EspressoDark else MaterialTheme.colorScheme.onSurface
+                                                color = if (selected) ui.onAccent else ui.textPrimary
                                             )
                                         }
                                     }
@@ -268,8 +275,8 @@ fun ProfileCustomizationDialog(
 
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = Color(0xFF1A110C),
-                        border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.20f)),
+                        color = ui.bgCardDeep,
+                        border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.20f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -285,7 +292,7 @@ fun ProfileCustomizationDialog(
                                 Icon(
                                     imageVector = if (soundEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
                                     contentDescription = null,
-                                    tint = if (soundEnabled) BrassGoldBright else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = if (soundEnabled) ui.accentBright else ui.textSecondary,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
@@ -293,20 +300,20 @@ fun ProfileCustomizationDialog(
                                     Text(
                                         text = "Efectos de sonido",
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        color = ui.textPrimary
                                     )
                                     Text(
                                         text = "Menús, conexión, saltos y victoria (sin música)",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = ui.textSecondary
                                     )
                                 }
                                 Switch(
                                     checked = soundEnabled,
                                     onCheckedChange = onSoundEnabledChange,
                                     colors = SwitchDefaults.colors(
-                                        checkedThumbColor = EspressoDark,
-                                        checkedTrackColor = BrassGoldBright
+                                        checkedThumbColor = ui.onAccent,
+                                        checkedTrackColor = ui.accentBright
                                     ),
                                     modifier = Modifier.testTag("settings_sound_switch")
                                 )
@@ -322,7 +329,7 @@ fun ProfileCustomizationDialog(
                                     Text(
                                         text = "Volumen",
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = ui.textSecondary
                                     )
                                     Slider(
                                         value = soundVolume.coerceIn(0f, 1f),
@@ -330,9 +337,9 @@ fun ProfileCustomizationDialog(
                                         onValueChangeFinished = onPreviewSound,
                                         valueRange = 0f..1f,
                                         colors = SliderDefaults.colors(
-                                            thumbColor = BrassGoldBright,
-                                            activeTrackColor = BrassGold,
-                                            inactiveTrackColor = BrassGold.copy(alpha = 0.22f)
+                                            thumbColor = ui.accentBright,
+                                            activeTrackColor = ui.accent,
+                                            inactiveTrackColor = ui.accent.copy(alpha = 0.22f)
                                         ),
                                         modifier = Modifier
                                             .weight(1f)
@@ -341,7 +348,7 @@ fun ProfileCustomizationDialog(
                                     Text(
                                         text = "$pct%",
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = BrassGoldBright,
+                                        color = ui.accentBright,
                                         modifier = Modifier.width(38.dp),
                                         textAlign = TextAlign.End
                                     )
@@ -353,6 +360,7 @@ fun ProfileCustomizationDialog(
 
                 BrassRuleDivider()
 
+                // 2. Player Name & Avatar
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SectionLabel("NOMBRE EN LA MESA")
                     OutlinedTextField(
@@ -364,7 +372,7 @@ fun ProfileCustomizationDialog(
                             Icon(
                                 imageVector = Icons.Rounded.Person,
                                 contentDescription = null,
-                                tint = BrassGoldBright
+                                tint = ui.accentBright
                             )
                         },
                         shape = RoundedCornerShape(14.dp),
@@ -391,12 +399,12 @@ fun ProfileCustomizationDialog(
                                             .weight(1f)
                                             .clip(tileShape)
                                             .background(
-                                                if (selected) BrassGold.copy(alpha = 0.18f)
-                                                else Color(0xFF1A110C)
+                                                if (selected) ui.accent.copy(alpha = 0.18f)
+                                                else ui.bgCardDeep
                                             )
                                             .border(
                                                 width = if (selected) 1.5.dp else 1.dp,
-                                                color = if (selected) BrassGoldBright else BrassGold.copy(alpha = 0.16f),
+                                                color = if (selected) ui.accentBright else ui.accent.copy(alpha = 0.16f),
                                                 shape = tileShape
                                             )
                                             .clickable { onSelectAvatar(avatar) }
@@ -408,12 +416,12 @@ fun ProfileCustomizationDialog(
                                         PlayerAvatarBadge(
                                             avatar = avatar,
                                             size = 34.dp,
-                                            ringColor = if (selected) BrassGoldBright else BrassGold.copy(alpha = 0.42f)
+                                            ringColor = if (selected) ui.accentBright else ui.accent.copy(alpha = 0.42f)
                                         )
                                         Text(
                                             text = avatar.labelEs,
                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                            color = if (selected) BrassGoldBright else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = if (selected) ui.accentBright else ui.textSecondary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             textAlign = TextAlign.Center
@@ -425,134 +433,42 @@ fun ProfileCustomizationDialog(
                     }
                 }
 
+                BrassRuleDivider()
+
+                // 3. COLOR DE INTERFAZ (5 UI palettes)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionLabel("COLOR DE INTERFAZ")
+                    UiThemeSelectorSection(
+                        selectedUiTheme = selectedUiTheme,
+                        onSelectUiTheme = onSelectUiTheme
+                    )
+                }
+
+                BrassRuleDivider()
+
+                // 4. TABLERO GUARDADO (15 boards grouped by category, shared single source of truth)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionLabel("TABLERO GUARDADO")
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        BoardVisualTheme.entries.forEach { theme ->
-                            val selected = theme == selectedBoardTheme
-                            val tileShape = RoundedCornerShape(14.dp)
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 66.dp)
-                                    .clip(tileShape)
-                                    .background(
-                                        if (selected) BrassGold.copy(alpha = 0.18f)
-                                        else Color(0xFF1A110C)
-                                    )
-                                    .border(
-                                        width = if (selected) 1.5.dp else 1.dp,
-                                        color = if (selected) BrassGoldBright else BrassGold.copy(alpha = 0.18f),
-                                        shape = tileShape
-                                    )
-                                    .clickable { onSelectBoardTheme(theme) }
-                                    .testTag("profile_board_${theme.name.lowercase()}")
-                                    .padding(vertical = 10.dp, horizontal = 8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(26.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            Brush.radialGradient(
-                                                listOf(theme.surfaceLight, theme.previewSwatch, theme.plinthBottom)
-                                            )
-                                        )
-                                        .border(1.4.dp, theme.filigreeBright, CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (selected) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = if (theme == BoardVisualTheme.OBSIDIAN_JADE) Color.White else EspressoDark,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = theme.labelEs,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (selected) BrassGoldBright else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
+                    CategorizedBoardThemeSection(
+                        selectedBoardTheme = selectedBoardTheme,
+                        onSelectBoardTheme = onSelectBoardTheme
+                    )
                 }
 
+                BrassRuleDivider()
+
+                // 5. TIPO DE FICHAS (15 piece styles with 2-line descriptions, shared single source of truth)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionLabel("TIPO DE FICHAS")
-                    val pieceRows = PieceStyle.entries.chunked(2)
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        pieceRows.forEach { pair ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                pair.forEach { style ->
-                                    val selected = style == selectedPieceStyle
-                                    val previewCorner = when (style) {
-                                        PieceStyle.CAT_EYE -> StarCorner.BOTTOM
-                                        PieceStyle.FACETED_GEM -> StarCorner.TOP
-                                        PieceStyle.ROYAL_PAWN -> StarCorner.BOTTOM_LEFT
-                                        PieceStyle.COSMIC_ORB -> StarCorner.BOTTOM_RIGHT
-                                    }
-                                    val tileShape = RoundedCornerShape(14.dp)
-                                    Row(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 64.dp)
-                                            .clip(tileShape)
-                                            .background(
-                                                if (selected) BrassGold.copy(alpha = 0.18f)
-                                                else Color(0xFF1A110C)
-                                            )
-                                            .border(
-                                                width = if (selected) 1.5.dp else 1.dp,
-                                                color = if (selected) BrassGoldBright else BrassGold.copy(alpha = 0.18f),
-                                                shape = tileShape
-                                            )
-                                            .clickable { onSelectPieceStyle(style) }
-                                            .testTag("profile_piece_${style.wireValue}")
-                                            .padding(horizontal = 10.dp, vertical = 9.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        PieceStylePreview(
-                                            style = style,
-                                            corner = previewCorner,
-                                            size = 34.dp
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = style.labelEs,
-                                                style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp),
-                                                color = if (selected) BrassGoldBright else MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = style.descriptionEs,
-                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    CategorizedPieceStyleSection(
+                        selectedPieceStyle = selectedPieceStyle,
+                        onSelectPieceStyle = onSelectPieceStyle
+                    )
                 }
 
+                BrassRuleDivider()
+
+                // 6. CPU Difficulty
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionLabel("DIFICULTAD DE LA CPU")
                     Row(
@@ -568,12 +484,12 @@ fun ProfileCustomizationDialog(
                                     .heightIn(min = 48.dp)
                                     .clip(tileShape)
                                     .background(
-                                        if (selected) Brush.horizontalGradient(listOf(BrassGoldBright, BrassGold))
-                                        else Brush.horizontalGradient(listOf(Color(0xFF1A110C), Color(0xFF1A110C)))
+                                        if (selected) Brush.horizontalGradient(listOf(ui.accentBright, ui.accent))
+                                        else Brush.horizontalGradient(listOf(ui.bgCardDeep, ui.bgCardDeep))
                                     )
                                     .border(
                                         width = 1.dp,
-                                        color = if (selected) BrassGoldBright else BrassGold.copy(alpha = 0.22f),
+                                        color = if (selected) ui.accentBright else ui.accent.copy(alpha = 0.22f),
                                         shape = tileShape
                                     )
                                     .clickable { onSelectCpuDifficulty(diff) }
@@ -583,23 +499,104 @@ fun ProfileCustomizationDialog(
                                 Text(
                                     text = diff.labelEs,
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = if (selected) EspressoDark else MaterialTheme.colorScheme.onSurface
+                                    color = if (selected) ui.onAccent else ui.textPrimary
                                 )
                             }
                         }
                     }
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = Color(0xFF18100B),
-                        border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.14f)),
+                        color = ui.bgCardDeep,
+                        border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.14f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             text = selectedCpuDifficulty.descriptionEs,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = ui.textSecondary,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         )
+                    }
+                }
+
+                BrassRuleDivider()
+
+                // 7. Beta Update Checker
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionLabel(stringResource(R.string.update_section_title))
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = ui.bgCardDeep,
+                        border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.20f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = ui.accentBright,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Versión v${BuildConfig.VERSION_NAME}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = ui.textPrimary
+                                    )
+                                    Text(
+                                        text = "Comprueba si hay un APK nuevo",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = ui.textSecondary
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = onCheckForUpdates,
+                                    enabled = !updateCheckInProgress,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("settings_check_updates_button")
+                                ) {
+                                    if (updateCheckInProgress) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = ui.accentBright
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = stringResource(R.string.update_checking_label),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = ui.accentBright
+                                        )
+                                    } else {
+                                        Text(
+                                            text = stringResource(R.string.update_check_btn),
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = ui.accentBright
+                                        )
+                                    }
+                                }
+                            }
+                            if (!updateStatusMessage.isNullOrBlank()) {
+                                Text(
+                                    text = updateStatusMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ui.textSecondary
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -608,8 +605,8 @@ fun ProfileCustomizationDialog(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = BrassGold,
-                    contentColor = EspressoDark
+                    containerColor = ui.accent,
+                    contentColor = ui.onAccent
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -634,6 +631,6 @@ private fun SectionLabel(text: String) {
             letterSpacing = 1.3.sp,
             fontWeight = FontWeight.Bold
         ),
-        color = BrassGold
+        color = DamasTheme.palette.accent
     )
 }

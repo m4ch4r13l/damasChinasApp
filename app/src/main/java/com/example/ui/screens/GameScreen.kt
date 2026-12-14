@@ -57,20 +57,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import android.os.Build
+import androidx.compose.ui.draw.blur
 import com.example.game.AnimationSpeed
+import com.example.game.AppUiTheme
 import com.example.game.HexCoord
 import com.example.game.PieceStyle
+import com.example.ui.components.AppearanceCustomizerModal
 import com.example.ui.components.BoardThemePickerBar
 import com.example.ui.components.BoardVisualTheme
 import com.example.ui.components.ChineseCheckersBoardCanvas
 import com.example.ui.components.GameTopActionBar
-import com.example.ui.components.MarbleDot
+import com.example.ui.components.PieceStylePreview
 import com.example.ui.components.PlayersProgressStrip
 import com.example.ui.components.TurnStatusDock
 import com.example.ui.components.marblePalette
-import com.example.ui.theme.BrassGold
-import com.example.ui.theme.BrassGoldBright
-import com.example.ui.theme.EspressoDark
+import com.example.ui.theme.DamasTheme
 import com.example.viewmodel.DamasUiState
 import com.example.viewmodel.SessionMode
 
@@ -87,24 +89,31 @@ fun GameScreen(
     roomCodeBadge: String? = null,
     onSurrenderMatch: () -> Unit = {},
     onTerminateMatch: () -> Unit = {},
+    uiTheme: AppUiTheme = state.uiTheme,
     boardTheme: BoardVisualTheme = state.boardTheme,
     pieceStyle: PieceStyle = state.pieceStyle,
     animationsEnabled: Boolean = state.animationsEnabled,
     animationSpeed: AnimationSpeed = state.animationSpeed,
     soundEnabled: Boolean = state.soundEnabled,
+    onSelectUiTheme: (AppUiTheme) -> Unit = {},
     onSelectBoardTheme: (BoardVisualTheme) -> Unit = {},
     onSelectPieceStyle: (PieceStyle) -> Unit = {},
     onToggleSound: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onHopLanded: (Int) -> Unit = {},
-    onAnimationFinished: (Int) -> Unit = {}
+    onAnimationFinished: (Int) -> Unit = {},
+    showChatAction: Boolean = false,
+    unreadChatCount: Int = 0,
+    onOpenChat: () -> Unit = {}
 ) {
     val game = state.gameState ?: return
+    val ui = DamasTheme.palette
     val isMatchOver = game.winner != null || state.matchEndedWithoutWinner
     val isMultiplayer = state.sessionMode != SessionMode.LOCAL
 
     var showMatchOptionsDialog by remember { mutableStateOf(false) }
     var showThemePicker by remember { mutableStateOf(false) }
+    var showAppearanceModal by remember { mutableStateOf(false) }
     var isInspectingFinalBoard by remember(isMatchOver) { mutableStateOf(false) }
 
     val activeAccent by animateColorAsState(
@@ -135,15 +144,22 @@ fun GameScreen(
     val isPreviewOnly = !isMyTurn && state.selectedHole != null
     val showVictoryOverlay = isMatchOver && !isInspectingFinalBoard && state.animatingMarble == null
 
+    val blurModifier = if (showAppearanceModal && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        Modifier.blur(5.dp)
+    } else {
+        Modifier
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
+            .then(blurModifier)
             .drawBehind {
                 drawRect(
                     brush = Brush.radialGradient(
                         colors = listOf(
                             activeAccent.copy(alpha = 0.22f),
-                            ambientWashColor.copy(alpha = 0.55f),
+                            ambientWashColor.copy(alpha = 0.50f),
                             Color.Transparent
                         ),
                         center = Offset(size.width * 0.5f, size.height * 0.52f),
@@ -153,7 +169,7 @@ fun GameScreen(
                 drawRect(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            boardTheme.filigreeBright.copy(alpha = 0.08f),
+                            ui.accentBright.copy(alpha = 0.08f),
                             Color.Transparent
                         ),
                         center = Offset(size.width * 0.5f, 0f),
@@ -193,7 +209,10 @@ fun GameScreen(
                                 onRotateClick = onRotateBoard,
                                 onUndoClick = onUndoMove,
                                 onEndMatchClick = { showMatchOptionsDialog = true },
-                                onRulesClick = onOpenRules
+                                onRulesClick = onOpenRules,
+                                showChatAction = showChatAction,
+                                unreadChatCount = unreadChatCount,
+                                onChatClick = onOpenChat
                             )
                             BoardThemePickerBar(
                                 visible = showThemePicker,
@@ -202,8 +221,10 @@ fun GameScreen(
                                 animationsEnabled = animationsEnabled,
                                 animationSpeed = animationSpeed,
                                 soundEnabled = soundEnabled,
-                                onSelectTheme = onSelectBoardTheme,
-                                onSelectPieceStyle = onSelectPieceStyle,
+                                onOpenAppearanceModal = {
+                                    showThemePicker = false
+                                    showAppearanceModal = true
+                                },
                                 onToggleSound = onToggleSound,
                                 onOpenSettings = {
                                     showThemePicker = false
@@ -278,6 +299,9 @@ fun GameScreen(
                         onUndoClick = onUndoMove,
                         onEndMatchClick = { showMatchOptionsDialog = true },
                         onRulesClick = onOpenRules,
+                        showChatAction = showChatAction,
+                        unreadChatCount = unreadChatCount,
+                        onChatClick = onOpenChat,
                         modifier = Modifier.widthIn(max = 600.dp)
                     )
 
@@ -288,8 +312,10 @@ fun GameScreen(
                         animationsEnabled = animationsEnabled,
                         animationSpeed = animationSpeed,
                         soundEnabled = soundEnabled,
-                        onSelectTheme = onSelectBoardTheme,
-                        onSelectPieceStyle = onSelectPieceStyle,
+                        onOpenAppearanceModal = {
+                            showThemePicker = false
+                            showAppearanceModal = true
+                        },
                         onToggleSound = onToggleSound,
                         onOpenSettings = {
                             showThemePicker = false
@@ -354,7 +380,7 @@ fun GameScreen(
             modifier = Modifier.align(Alignment.Center)
         ) {
             val winner = game.winner
-            val haloColor = winner?.corner?.marblePalette()?.primary ?: BrassGold
+            val haloColor = winner?.corner?.marblePalette()?.primary ?: ui.accent
             val titleText = when {
                 winner == null -> "Partida finalizada"
                 !state.matchEndSummary.isNullOrBlank() -> "¡Victoria por rendición!"
@@ -382,8 +408,8 @@ fun GameScreen(
                         .widthIn(max = 385.dp)
                         .padding(24.dp),
                     shape = RoundedCornerShape(28.dp),
-                    color = Color(0xFF1F1510),
-                    border = BorderStroke(1.5.dp, BrassGoldBright)
+                    color = ui.bgCardBottom,
+                    border = BorderStroke(1.5.dp, ui.accentBright)
                 ) {
                     Column(
                         modifier = Modifier.padding(24.dp),
@@ -398,17 +424,17 @@ fun GameScreen(
                                     Brush.radialGradient(
                                         listOf(
                                             haloColor.copy(alpha = 0.42f),
-                                            BrassGold.copy(alpha = 0.16f)
+                                            ui.accent.copy(alpha = 0.16f)
                                         )
                                     )
                                 )
-                                .border(1.8.dp, BrassGoldBright, CircleShape),
+                                .border(1.8.dp, ui.accentBright, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = if (winner != null) Icons.Rounded.EmojiEvents else Icons.Rounded.Flag,
                                 contentDescription = null,
-                                tint = BrassGoldBright,
+                                tint = ui.accentBright,
                                 modifier = Modifier.size(38.dp)
                             )
                         }
@@ -417,7 +443,7 @@ fun GameScreen(
                             style = if (winner != null && state.matchEndSummary.isNullOrBlank())
                                 MaterialTheme.typography.displaySmall
                             else MaterialTheme.typography.headlineSmall,
-                            color = BrassGoldBright,
+                            color = ui.accentBright,
                             textAlign = TextAlign.Center
                         )
                         if (winner != null) {
@@ -425,18 +451,22 @@ fun GameScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                MarbleDot(corner = winner.corner, size = 24.dp)
+                                PieceStylePreview(
+                                    style = pieceStyle,
+                                    corner = winner.corner,
+                                    size = 26.dp
+                                )
                                 Text(
                                     text = "${winner.name} ganó la partida",
                                     style = MaterialTheme.typography.titleLarge,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = ui.textPrimary
                                 )
                             }
                         }
                         Text(
                             text = detailText,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = ui.textSecondary,
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(6.dp))
@@ -445,8 +475,8 @@ fun GameScreen(
                                 onClick = onRematch,
                                 shape = RoundedCornerShape(16.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = BrassGold,
-                                    contentColor = EspressoDark
+                                    containerColor = ui.accent,
+                                    contentColor = ui.onAccent
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -464,13 +494,13 @@ fun GameScreen(
                             Text(
                                 text = "El anfitrión puede iniciar la revancha.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = ui.textSecondary
                             )
                         }
                         OutlinedButton(
                             onClick = { isInspectingFinalBoard = true },
                             shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.2.dp, BrassGoldBright.copy(alpha = 0.72f)),
+                            border = BorderStroke(1.2.dp, ui.accentBright.copy(alpha = 0.72f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(50.dp)
@@ -479,13 +509,13 @@ fun GameScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Visibility,
                                 contentDescription = null,
-                                tint = BrassGoldBright,
+                                tint = ui.accentBright,
                                 modifier = Modifier.size(19.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "Ver tablero",
-                                color = BrassGoldBright
+                                color = ui.accentBright
                             )
                         }
                         OutlinedButton(
@@ -505,6 +535,18 @@ fun GameScreen(
                 }
             }
         }
+    }
+
+    if (showAppearanceModal) {
+        AppearanceCustomizerModal(
+            selectedUiTheme = uiTheme,
+            selectedBoardTheme = boardTheme,
+            selectedPieceStyle = pieceStyle,
+            onSelectUiTheme = onSelectUiTheme,
+            onSelectBoardTheme = onSelectBoardTheme,
+            onSelectPieceStyle = onSelectPieceStyle,
+            onDismiss = { showAppearanceModal = false }
+        )
     }
 
     if (showMatchOptionsDialog && !isMatchOver) {
@@ -563,11 +605,12 @@ private fun MultiplayerMatchOptionsDialog(
     onTerminateMatch: () -> Unit
 ) {
     val isOnline = sessionMode == SessionMode.ONLINE_CLOUD
+    val ui = DamasTheme.palette
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF1F1510),
-        titleContentColor = BrassGoldBright,
+        containerColor = ui.bgCardBottom,
+        titleContentColor = ui.accentBright,
         title = { Text("Opciones de la partida") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -578,14 +621,14 @@ private fun MultiplayerMatchOptionsDialog(
                         "Puedes rendirte para ceder la victoria, finalizar la partida o desconectarte de la mesa."
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = ui.textSecondary
                 )
 
                 if (isOnline) {
                     OutlinedButton(
                         onClick = onLeaveTemporarily,
                         shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.55f)),
+                        border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.55f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp)
@@ -594,11 +637,11 @@ private fun MultiplayerMatchOptionsDialog(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ExitToApp,
                             contentDescription = null,
-                            tint = BrassGoldBright,
+                            tint = ui.accentBright,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Salir sin terminar (volver luego)", color = BrassGoldBright)
+                        Text("Salir sin terminar (volver luego)", color = ui.accentBright)
                     }
                 }
 
@@ -627,7 +670,7 @@ private fun MultiplayerMatchOptionsDialog(
                     OutlinedButton(
                         onClick = onTerminateMatch,
                         shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.70f)),
+                        border = BorderStroke(1.dp, ui.statusError.copy(alpha = 0.70f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp)
@@ -636,13 +679,13 @@ private fun MultiplayerMatchOptionsDialog(
                         Icon(
                             imageVector = Icons.Rounded.StopCircle,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
+                            tint = ui.statusError,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = if (isOnline) "Finalizar y cerrar sala" else "Finalizar partida",
-                            color = MaterialTheme.colorScheme.error
+                            color = ui.statusError
                         )
                     }
                 }
@@ -670,7 +713,7 @@ private fun MultiplayerMatchOptionsDialog(
         confirmButton = {},
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Continuar jugando", color = BrassGoldBright)
+                Text("Continuar jugando", color = ui.accentBright)
             }
         }
     )

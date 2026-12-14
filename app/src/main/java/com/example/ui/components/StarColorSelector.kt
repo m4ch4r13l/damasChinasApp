@@ -52,9 +52,7 @@ import com.example.ui.theme.BoardMapleLight
 import com.example.ui.theme.BoardMapleMid
 import com.example.ui.theme.BoardOuterRim
 import com.example.ui.theme.BoardRimHighlight
-import com.example.ui.theme.BrassGold
-import com.example.ui.theme.BrassGoldBright
-import com.example.ui.theme.EspressoDark
+import com.example.ui.theme.DamasTheme
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -84,6 +82,7 @@ fun StarColorSelectorPanel(
     onSelectCorner: (StarCorner) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val ui = DamasTheme.palette
     val activeSet = activeCorners.toSet()
     val activeAxes = ColorAxis.entries.filter { it.primaryCorner in activeSet && it.oppositeCorner in activeSet }
     val isAltTriangle3 = playerCount == 3 && activeCorners.firstOrNull()?.id?.rem(2) == 1
@@ -162,7 +161,7 @@ fun StarColorSelectorPanel(
             Text(
                 text = if (playerCount == 2) "Línea de colores (1 activa)" else "Líneas de colores (2 activas)",
                 style = MaterialTheme.typography.labelMedium,
-                color = BrassGoldBright
+                color = ui.accentBright
             )
             Spacer(modifier = Modifier.height(8.dp))
             Row(
@@ -186,7 +185,7 @@ fun StarColorSelectorPanel(
             Text(
                 text = "Trío simétrico en la estrella",
                 style = MaterialTheme.typography.labelMedium,
-                color = BrassGoldBright
+                color = ui.accentBright
             )
             Spacer(modifier = Modifier.height(8.dp))
             Row(
@@ -218,7 +217,6 @@ fun StarColorSelectorPanel(
         BrassRuleDivider()
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Direct player-color selector pills for every active corner on the chosen line(s)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -227,7 +225,7 @@ fun StarColorSelectorPanel(
             Text(
                 text = "¿Qué color quieres ser?",
                 style = MaterialTheme.typography.labelMedium,
-                color = BrassGoldBright
+                color = ui.accentBright
             )
             if (playerCount == 2 && activeCorners.size == 2) {
                 val other = activeCorners.firstOrNull { it != myCorner }
@@ -244,13 +242,13 @@ fun StarColorSelectorPanel(
                         Icon(
                             imageVector = Icons.Rounded.SwapHoriz,
                             contentDescription = "Cambiar al color opuesto",
-                            tint = BrassGold,
+                            tint = ui.accent,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = "Invertir",
                             style = MaterialTheme.typography.labelSmall,
-                            color = BrassGold
+                            color = ui.accent
                         )
                     }
                 }
@@ -288,6 +286,7 @@ private fun InteractiveStarCanvas(
     onCornerTapped: (StarCorner) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val ui = DamasTheme.palette
     Canvas(
         modifier = modifier
             .semantics { contentDescription = "Estrella interactiva para elegir líneas y color de canicas" }
@@ -317,10 +316,9 @@ private fun InteractiveStarCanvas(
         val innerR = minDim * 0.265f
         val tipOrbit = minDim * 0.355f
 
-        // Ambient warm spotlight under star
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(BrassGold.copy(alpha = 0.16f), Color.Transparent),
+                colors = listOf(ui.accent.copy(alpha = 0.16f), Color.Transparent),
                 center = center,
                 radius = minDim * 0.50f
             ),
@@ -328,7 +326,6 @@ private fun InteractiveStarCanvas(
             center = center
         )
 
-        // Outer wooden walnut star frame
         val outerStar = buildMiniStarPath(center, outerR, innerR)
         val innerStar = buildMiniStarPath(center, outerR * 0.93f, innerR * 0.92f)
         drawPath(
@@ -349,11 +346,10 @@ private fun InteractiveStarCanvas(
         )
         drawPath(
             path = innerStar,
-            color = BrassGold.copy(alpha = 0.50f),
+            color = ui.accent.copy(alpha = 0.55f),
             style = Stroke(width = 1.6.dp.toPx())
         )
 
-        // Draw colored corner triangles (bright for active, faint for inactive)
         for (corner in StarCorner.entries) {
             val isActive = corner in activeCorners
             val tipAngle = 90.0 + corner.id * 60.0
@@ -380,7 +376,6 @@ private fun InteractiveStarCanvas(
             }
         }
 
-        // Draw glowing opposing axis lines connecting each active color pair
         for (axis in ColorAxis.entries) {
             val isAxisActive = axis in activeAxes
             val p1 = cornerTipOffset(axis.primaryCorner, center, tipOrbit)
@@ -389,7 +384,7 @@ private fun InteractiveStarCanvas(
                 val grad = Brush.linearGradient(
                     colors = listOf(
                         axis.primaryCorner.marblePalette().primary,
-                        BrassGoldBright,
+                        ui.accentBright,
                         axis.oppositeCorner.marblePalette().primary
                     ),
                     start = p1,
@@ -413,25 +408,23 @@ private fun InteractiveStarCanvas(
             }
         }
 
-        // Center brass compass medallion
         drawCircle(
-            color = EspressoDark.copy(alpha = 0.80f),
+            color = ui.bgApp.copy(alpha = 0.80f),
             radius = minDim * 0.055f,
             center = center
         )
         drawCircle(
-            color = BrassGoldBright.copy(alpha = 0.85f),
+            color = ui.accentBright.copy(alpha = 0.85f),
             radius = minDim * 0.055f,
             center = center,
             style = Stroke(width = 1.4.dp.toPx())
         )
         drawCircle(
-            color = BrassGoldBright,
+            color = ui.accentBright,
             radius = minDim * 0.018f,
             center = center
         )
 
-        // Draw the 6 interactive jewel marble nodes at each star tip
         for (corner in StarCorner.entries) {
             val pos = cornerTipOffset(corner, center, tipOrbit)
             val isActive = corner in activeCorners
@@ -444,14 +437,13 @@ private fun InteractiveStarCanvas(
             }
 
             if (isMine) {
-                // Luminous golden selection halo
                 drawCircle(
-                    color = BrassGoldBright.copy(alpha = 0.32f),
+                    color = ui.accentBright.copy(alpha = 0.32f),
                     radius = nodeR * 1.52f,
                     center = pos
                 )
                 drawCircle(
-                    color = BrassGoldBright,
+                    color = ui.accentBright,
                     radius = nodeR * 1.24f,
                     center = pos,
                     style = Stroke(width = 2.4.dp.toPx())
@@ -534,6 +526,7 @@ private fun AxisLineChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val ui = DamasTheme.palette
     val shape = RoundedCornerShape(14.dp)
     val c1 = axis.primaryCorner.marblePalette().primary
     val c2 = axis.oppositeCorner.marblePalette().primary
@@ -544,14 +537,14 @@ private fun AxisLineChip(
             .clip(shape)
             .background(
                 if (selected) Brush.horizontalGradient(
-                    listOf(c1.copy(alpha = 0.24f), BrassGold.copy(alpha = 0.20f), c2.copy(alpha = 0.24f))
+                    listOf(c1.copy(alpha = 0.24f), ui.accent.copy(alpha = 0.20f), c2.copy(alpha = 0.24f))
                 ) else Brush.horizontalGradient(
-                    listOf(Color(0xFF1A110C), Color(0xFF1A110C))
+                    listOf(ui.bgCardDeep, ui.bgCardDeep)
                 )
             )
             .border(
                 width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) BrassGoldBright else BrassGold.copy(alpha = 0.18f),
+                color = if (selected) ui.accentBright else ui.accent.copy(alpha = 0.18f),
                 shape = shape
             )
             .clickable(onClick = onClick)
@@ -596,15 +589,16 @@ private fun TrianglePresetChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val ui = DamasTheme.palette
     val shape = RoundedCornerShape(14.dp)
     Column(
         modifier = modifier
             .heightIn(min = 56.dp)
             .clip(shape)
-            .background(if (selected) BrassGold.copy(alpha = 0.18f) else Color(0xFF1A110C))
+            .background(if (selected) ui.accent.copy(alpha = 0.18f) else ui.bgCardDeep)
             .border(
                 width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) BrassGoldBright else BrassGold.copy(alpha = 0.18f),
+                color = if (selected) ui.accentBright else ui.accent.copy(alpha = 0.18f),
                 shape = shape
             )
             .clickable(onClick = onClick)
@@ -634,6 +628,7 @@ private fun PlayerColorChoicePill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val ui = DamasTheme.palette
     val accent = corner.marblePalette().primary
     val shape = RoundedCornerShape(14.dp)
 
@@ -642,11 +637,11 @@ private fun PlayerColorChoicePill(
             .heightIn(min = 48.dp)
             .clip(shape)
             .background(
-                if (selected) accent.copy(alpha = 0.28f) else Color(0xFF1A110C)
+                if (selected) accent.copy(alpha = 0.28f) else ui.bgCardDeep
             )
             .border(
                 width = if (selected) 1.6.dp else 1.dp,
-                color = if (selected) BrassGoldBright else accent.copy(alpha = 0.42f),
+                color = if (selected) ui.accentBright else accent.copy(alpha = 0.42f),
                 shape = shape
             )
             .clickable(onClick = onClick)
@@ -666,7 +661,7 @@ private fun PlayerColorChoicePill(
                 Text(
                     text = occupantLabel,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (selected) BrassGoldBright else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (selected) ui.accentBright else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -676,7 +671,7 @@ private fun PlayerColorChoicePill(
             Icon(
                 imageVector = Icons.Rounded.Check,
                 contentDescription = "Color seleccionado",
-                tint = BrassGoldBright,
+                tint = ui.accentBright,
                 modifier = Modifier.size(16.dp)
             )
         }

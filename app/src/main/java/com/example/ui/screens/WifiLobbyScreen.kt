@@ -59,10 +59,7 @@ import com.example.ui.components.LobbyPlayersCard
 import com.example.ui.components.ScreenTopHeader
 import com.example.ui.components.SegmentedModeToggle
 import com.example.ui.components.StarColorSelectorPanel
-import com.example.ui.theme.BrassGold
-import com.example.ui.theme.BrassGoldBright
-import com.example.ui.theme.EspressoDark
-import com.example.ui.theme.SageEmerald
+import com.example.ui.theme.DamasTheme
 import com.example.viewmodel.DamasUiState
 
 @Composable
@@ -83,6 +80,7 @@ fun WifiLobbyScreen(
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
+    val ui = DamasTheme.palette
     val clipboard = LocalClipboardManager.current
 
     val myCorner = state.lobbyPlayers.firstOrNull { it.slot == state.localSlot }?.corner
@@ -131,11 +129,11 @@ fun WifiLobbyScreen(
                                     .size(42.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(
-                                        (if (state.wifiServerRunning) SageEmerald else BrassGold).copy(alpha = 0.16f)
+                                        (if (state.wifiServerRunning) ui.statusSuccess else ui.accent).copy(alpha = 0.16f)
                                     )
                                     .border(
                                         1.dp,
-                                        (if (state.wifiServerRunning) SageEmerald else BrassGold).copy(alpha = 0.4f),
+                                        (if (state.wifiServerRunning) ui.statusSuccess else ui.accent).copy(alpha = 0.4f),
                                         RoundedCornerShape(12.dp)
                                     ),
                                 contentAlignment = Alignment.Center
@@ -143,7 +141,7 @@ fun WifiLobbyScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.WifiTethering,
                                     contentDescription = null,
-                                    tint = if (state.wifiServerRunning) SageEmerald else BrassGoldBright,
+                                    tint = if (state.wifiServerRunning) ui.statusSuccess else ui.accentBright,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -168,8 +166,8 @@ fun WifiLobbyScreen(
                         if (state.wifiServerRunning) {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = Color(0xFF140D0A),
-                                border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.35f))
+                                color = ui.bgCardDeep,
+                                border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.35f))
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -181,13 +179,13 @@ fun WifiLobbyScreen(
                                         Text(
                                             text = "DIRECCIÓN IP Y PUERTO",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = BrassGold
+                                            color = ui.accent
                                         )
                                         Spacer(modifier = Modifier.height(2.dp))
                                         Text(
                                             text = "${state.wifiServerIp} : ${state.wifiServerPort}",
                                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = BrassGoldBright
+                                            color = ui.accentBright
                                         )
                                     }
                                     IconButton(
@@ -201,7 +199,7 @@ fun WifiLobbyScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.ContentCopy,
                                             contentDescription = stringResource(R.string.cd_copy_ip),
-                                            tint = BrassGoldBright
+                                            tint = ui.accentBright
                                         )
                                     }
                                 }
@@ -212,7 +210,7 @@ fun WifiLobbyScreen(
                             OutlinedButton(
                                 onClick = onStopServer,
                                 shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.45f)),
+                                border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.45f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
@@ -227,8 +225,8 @@ fun WifiLobbyScreen(
                                 onClick = onStartServer,
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = BrassGold,
-                                    contentColor = EspressoDark
+                                    containerColor = ui.accent,
+                                    contentColor = ui.onAccent
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -283,7 +281,7 @@ fun WifiLobbyScreen(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(20.dp),
                                     strokeWidth = 2.5.dp,
-                                    color = BrassGoldBright
+                                    color = ui.accentBright
                                 )
                                 Text(
                                     text = "Conectado. Esperando al anfitrión...",
@@ -313,7 +311,7 @@ fun WifiLobbyScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.Refresh,
                                         contentDescription = "Buscar salas",
-                                        tint = BrassGoldBright
+                                        tint = ui.accentBright
                                     )
                                 }
                             }
@@ -332,8 +330,8 @@ fun WifiLobbyScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clip(shape)
-                                                .background(Color(0xFF1A110C))
-                                                .border(1.dp, BrassGold.copy(alpha = 0.25f), shape)
+                                                .background(ui.bgCardDeep)
+                                                .border(1.dp, ui.accent.copy(alpha = 0.25f), shape)
                                                 .clickable(enabled = !state.wifiConnecting) {
                                                     onConnectToRoom(room.hostAddress, room.port)
                                                 }
@@ -344,7 +342,7 @@ fun WifiLobbyScreen(
                                             Icon(
                                                 imageVector = Icons.Rounded.Wifi,
                                                 contentDescription = null,
-                                                tint = BrassGoldBright
+                                                tint = ui.accentBright
                                             )
                                             Spacer(modifier = Modifier.width(12.dp))
                                             Column(modifier = Modifier.weight(1f)) {
@@ -362,7 +360,7 @@ fun WifiLobbyScreen(
                                             Text(
                                                 text = "Unirse",
                                                 style = MaterialTheme.typography.labelLarge,
-                                                color = BrassGoldBright
+                                                color = ui.accentBright
                                             )
                                         }
                                     }
@@ -414,8 +412,8 @@ fun WifiLobbyScreen(
                                 enabled = !state.wifiConnecting && state.wifiManualIp.isNotBlank(),
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = BrassGold,
-                                    contentColor = EspressoDark
+                                    containerColor = ui.accent,
+                                    contentColor = ui.onAccent
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -426,7 +424,7 @@ fun WifiLobbyScreen(
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(20.dp),
                                         strokeWidth = 2.5.dp,
-                                        color = EspressoDark
+                                        color = ui.onAccent
                                     )
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Text("Conectando...", style = MaterialTheme.typography.titleMedium)
@@ -448,8 +446,8 @@ fun WifiLobbyScreen(
                     enabled = state.lobbyPlayers.size >= 2,
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = BrassGold,
-                        contentColor = EspressoDark
+                        containerColor = ui.accent,
+                        contentColor = ui.onAccent
                     ),
                     modifier = Modifier
                         .fillMaxWidth()

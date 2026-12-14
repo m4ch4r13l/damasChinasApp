@@ -1,10 +1,13 @@
 package com.example.online
 
 import android.content.Context
+import android.util.Log
 import com.example.R
 import com.example.game.BoardColorConfig
+import com.example.game.ChineseCheckersBot
 import com.example.game.ChineseCheckersEngine
 import com.example.game.ColorAxis
+import com.example.game.CpuDifficulty
 import com.example.game.GameMove
 import com.example.game.GameState
 import com.example.game.StarCorner
@@ -16,6 +19,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -38,6 +42,7 @@ class OnlineRoomRepository(
 
     companion object {
         const val COLLECTION_ONLINE_ROOMS = "online_rooms"
+        const val COLLECTION_MESSAGES = "messages"
         private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     }
 
@@ -68,6 +73,60 @@ class OnlineRoomRepository(
                     if (firestoreError == null && error is CancellationException) throw error
                     val toLog = firestoreError ?: (error as? Exception)
                     if (toLog != null && auth.currentUser?.uid == userId) {
+                        handleFirestoreError(toLog, OperationType.LIST, COLLECTION_ONLINE_ROOMS)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    /**
+     * One-shot fetch of all online rooms where [userId] is a member (used by background WorkManager checks).
+     */
+    suspend fun fetchMyRoomsOnce(userId: String): Result<List<OnlineRoom>> {
+        if (userId.isBlank()) return Result.success(emptyList())
+        return try {
+            val snapshot = db.collection(COLLECTION_ONLINE_ROOMS)
+                .whereArrayContains("memberUids", userId)
+                .get()
+                .await()
+            val rooms = snapshot.toObjects(
+                OnlineRoom::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+            Result.success(rooms)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, COLLECTION_ONLINE_ROOMS)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Real-time stream of open public waiting rooms (matches allow list rule: isPublic == true && status == 'waiting').
+     */
+    fun observePublicWaitingRooms(): Flow<List<OnlineRoom>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection(COLLECTION_ONLINE_ROOMS)
+                .whereEqualTo("isPublic", true)
+                .whereEqualTo("status", OnlineRoomStatus.WAITING.wireValue)
+                .limit(40)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        OnlineRoom::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == uid) {
                         handleFirestoreError(toLog, OperationType.LIST, COLLECTION_ONLINE_ROOMS)
                     }
                     throw error
@@ -110,7 +169,10 @@ class OnlineRoomRepository(
     suspend fun createRoom(
         playerName: String,
         colorConfig: BoardColorConfig,
-        avatarId: String = ""
+        avatarId: String = "",
+        botCount: Int = 0,
+        cpuDifficulty: CpuDifficulty = CpuDifficulty.MEDIUM,
+        isPublic: Boolean = false
     ): Result<String> {
         val code = generateRoomCode()
         val path = "$COLLECTION_ONLINE_ROOMS/$code"
@@ -126,20 +188,46 @@ class OnlineRoomRepository(
                 slot = 0L,
                 cornerId = hostCorner.id.toLong(),
                 host = true,
-                avatarId = avatarId
+                avatarId = avatarId,
+                bot = false
             )
+            val safeBots = botCount.coerceIn(0, (safeMax.toInt() - 1).coerceAtLeast(0))
+            val freeCorners = activeCorners.filter { it != hostCorner }.toMutableList()
+            val botRecords = (1..safeBots).map { botNum ->
+                val corner = freeCorners.removeFirstOrNull()
+                    ?: StarCorner.entries.first { candidate -> candidate != hostCorner }
+                OnlinePlayerRecord(
+                    uid = "${OnlineRoom.BOT_UID_PREFIX}$botNum",
+                    name = "CPU $botNum",
+                    slot = botNum.toLong(),
+                    cornerId = corner.id.toLong(),
+                    host = false,
+                    avatarId = "",
+                    bot = true
+                )
+            }
+            val initialPlayers = listOf(hostRecord) + botRecords
+
             val payload = mapOf(
                 "roomCode" to code,
                 "hostUid" to uid,
                 "status" to OnlineRoomStatus.WAITING.wireValue,
+                "isPublic" to isPublic,
                 "maxPlayers" to safeMax,
                 "memberUids" to listOf(uid),
-                "players" to listOf(hostRecord.toFirestoreMap()),
+                "players" to initialPlayers.map { it.toFirestoreMap() },
+                "cpuDifficulty" to cpuDifficulty.wireValue,
                 "activeCorners" to activeCorners.map { it.id.toLong() },
                 "boardState" to "",
                 "currentTurnIndex" to 0L,
                 "currentTurnUid" to uid,
                 "moveCount" to 0L,
+                "presence" to mapOf(
+                    uid to mapOf(
+                        "active" to true,
+                        "seenAt" to FieldValue.serverTimestamp()
+                    )
+                ),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -149,6 +237,31 @@ class OnlineRoomRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Allows the host to flip a waiting room between Public (visible in browser) and Private (code-only).
+     */
+    suspend fun updateRoomVisibility(room: OnlineRoom, isPublic: Boolean): Result<Unit> {
+        val code = room.roomCode
+        val path = "$COLLECTION_ONLINE_ROOMS/$code"
+        return try {
+            val uid = requireUserId()
+            check(room.parsedStatus == OnlineRoomStatus.WAITING) { "La partida ya comenzó." }
+            check(room.hostUid == uid) { "Solo el anfitrión puede cambiar la visibilidad de la sala." }
+            db.collection(COLLECTION_ONLINE_ROOMS).document(code).update(
+                mapOf(
+                    "isPublic" to isPublic,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -182,11 +295,11 @@ class OnlineRoomRepository(
             if (room.parsedStatus != OnlineRoomStatus.WAITING) {
                 return Result.failure(IllegalStateException("Esta partida ya comenzó o terminó."))
             }
-            if (room.memberUids.size >= room.maxPlayers.toInt()) {
+            if (room.totalPlayerCount >= room.maxPlayers.toInt()) {
                 return Result.failure(IllegalStateException("La sala está llena (${room.maxPlayers} jugadores)."))
             }
 
-            val safeName = playerName.trim().take(18).ifBlank { "Jugador ${room.memberUids.size + 1}" }
+            val safeName = playerName.trim().take(18).ifBlank { "Jugador ${room.totalPlayerCount + 1}" }
             val updatedUids = room.memberUids + uid
             val existingPlayers = room.parsedPlayers
             val activeCorners = room.parsedActiveCorners
@@ -237,6 +350,112 @@ class OnlineRoomRepository(
                 mapOf(
                     "activeCorners" to activeCorners.map { it.id.toLong() },
                     "players" to reconciled.map { it.toFirestoreMap() },
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Allows the room admin (host) to set the desired number of CPU bots (0..availableSeats)
+     * and CPU difficulty while the room is waiting.
+     */
+    suspend fun updateWaitingBots(
+        room: OnlineRoom,
+        targetBotCount: Int,
+        cpuDifficulty: CpuDifficulty = room.parsedCpuDifficulty
+    ): Result<Unit> {
+        val code = room.roomCode
+        val path = "$COLLECTION_ONLINE_ROOMS/$code"
+        return try {
+            val uid = requireUserId()
+            check(room.parsedStatus == OnlineRoomStatus.WAITING) { "La partida ya comenzó." }
+            check(room.hostUid == uid) { "Solo el administrador de la sala puede agregar o quitar CPU." }
+
+            val existing = room.parsedPlayers
+            val humans = existing.filter { !it.bot }
+            val currentBots = existing.filter { it.bot }
+            val maxBotsAllowed = (room.maxPlayers.toInt() - humans.size).coerceAtLeast(0)
+            val safeTarget = targetBotCount.coerceIn(0, maxBotsAllowed)
+
+            val updatedBots = when {
+                safeTarget < currentBots.size -> currentBots.take(safeTarget)
+                safeTarget == currentBots.size -> currentBots
+                else -> {
+                    val result = currentBots.toMutableList()
+                    val usedCorners = (humans + result).map { StarCorner.fromId(it.cornerId.toInt()) }.toMutableSet()
+                    val usedBotNums = result.mapNotNull { rec ->
+                        rec.uid.removePrefix(OnlineRoom.BOT_UID_PREFIX).toIntOrNull()
+                    }.toMutableSet()
+                    val activeCorners = room.parsedActiveCorners
+
+                    while (result.size < safeTarget) {
+                        val nextNum = (1..5).firstOrNull { it !in usedBotNums } ?: break
+                        usedBotNums.add(nextNum)
+                        val nextCorner = activeCorners.firstOrNull { it !in usedCorners }
+                            ?: StarCorner.entries.first { it !in usedCorners }
+                        usedCorners.add(nextCorner)
+                        result.add(
+                            OnlinePlayerRecord(
+                                uid = "${OnlineRoom.BOT_UID_PREFIX}$nextNum",
+                                name = "CPU $nextNum",
+                                slot = (humans.size + result.size).toLong(),
+                                cornerId = nextCorner.id.toLong(),
+                                host = false,
+                                avatarId = "",
+                                bot = true
+                            )
+                        )
+                    }
+                    result
+                }
+            }
+
+            val updatedPlayers = (humans + updatedBots).mapIndexed { idx, rec ->
+                rec.copy(slot = idx.toLong())
+            }
+
+            db.collection(COLLECTION_ONLINE_ROOMS).document(code).update(
+                mapOf(
+                    "players" to updatedPlayers.map { it.toFirestoreMap() },
+                    "cpuDifficulty" to cpuDifficulty.wireValue,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Allows the room admin (host) to remove a specific CPU bot while waiting.
+     */
+    suspend fun removeWaitingBot(room: OnlineRoom, botUid: String): Result<Unit> {
+        val code = room.roomCode
+        val path = "$COLLECTION_ONLINE_ROOMS/$code"
+        return try {
+            val uid = requireUserId()
+            check(room.parsedStatus == OnlineRoomStatus.WAITING) { "La partida ya comenzó." }
+            check(room.hostUid == uid) { "Solo el administrador de la sala puede quitar CPU." }
+            if (!OnlineRoom.isBotUid(botUid)) return Result.success(Unit)
+
+            val remaining = room.parsedPlayers
+                .filterNot { it.bot && it.uid == botUid }
+                .mapIndexed { idx, rec -> rec.copy(slot = idx.toLong()) }
+
+            db.collection(COLLECTION_ONLINE_ROOMS).document(code).update(
+                mapOf(
+                    "players" to remaining.map { it.toFirestoreMap() },
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -414,7 +633,12 @@ class OnlineRoomRepository(
         return try {
             val uid = requireUserId()
             check(room.parsedStatus == OnlineRoomStatus.PLAYING) { "La partida no está activa." }
-            check(room.currentTurnUid == uid) { "No es tu turno." }
+            val isBotTurn = room.isCurrentTurnBot
+            if (isBotTurn) {
+                check(uid in room.memberUids) { "No perteneces a esta sala." }
+            } else {
+                check(room.currentTurnUid == uid) { "No es tu turno." }
+            }
 
             val records = room.parsedPlayers
             val nextTurnIdx = nextState.currentTurnIndex.coerceIn(0, records.lastIndex)
@@ -440,18 +664,80 @@ class OnlineRoomRepository(
             )
             val winner = nextState.winner
             if (winner != null) {
-                updatePayload["winnerUid"] = uid
+                updatePayload["winnerUid"] = room.currentTurnUid
                 updatePayload["winnerName"] = winner.name.take(30).ifBlank { "Ganador" }
                 updatePayload["endReason"] = "normal"
             }
 
-            db.collection(COLLECTION_ONLINE_ROOMS).document(code).update(updatePayload).await()
+            val docRef = db.collection(COLLECTION_ONLINE_ROOMS).document(code)
+            if (isBotTurn) {
+                // Atomic transaction prevents duplicate CPU moves if multiple seated devices fire simultaneously.
+                db.runTransaction { transaction ->
+                    val liveSnap = transaction.get(docRef)
+                    val liveStatus = liveSnap.getString("status")
+                    val liveMoveCount = liveSnap.getLong("moveCount") ?: -1L
+                    val liveTurnUid = liveSnap.getString("currentTurnUid") ?: ""
+                    if (
+                        liveStatus == OnlineRoomStatus.PLAYING.wireValue &&
+                        liveMoveCount == room.moveCount &&
+                        liveTurnUid == room.currentTurnUid
+                    ) {
+                        transaction.update(docRef, updatePayload)
+                    }
+                    null
+                }.await()
+            } else {
+                docRef.update(updatePayload).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
+        }
+    }
+
+    /**
+     * Computes and atomically submits one CPU turn if [room] is currently on a bot's turn.
+     * Returns the updated [OnlineRoom] snapshot from Firestore if the move was submitted, or null.
+     */
+    suspend fun tryAdvanceSingleBotTurn(room: OnlineRoom): Result<OnlineRoom?> {
+        if (room.parsedStatus != OnlineRoomStatus.PLAYING || !room.isCurrentTurnBot) {
+            return Result.success(null)
+        }
+        val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() } ?: return Result.success(null)
+        if (uid !in room.memberUids) return Result.success(null)
+
+        val gameState = room.toGameState() ?: return Result.success(null)
+        if (gameState.winner != null || !gameState.currentPlayer.isBot) return Result.success(null)
+
+        val bestMove = ChineseCheckersBot.chooseBestMove(
+            state = gameState,
+            difficulty = room.parsedCpuDifficulty
+        ) ?: return Result.success(null)
+        val nextState = ChineseCheckersEngine.applyMove(
+            gameState,
+            bestMove.from,
+            bestMove.to,
+            bestMove.path
+        ) ?: return Result.success(null)
+        val appliedMove = nextState.lastMove ?: return Result.success(null)
+
+        val submitResult = submitMove(room, nextState, appliedMove)
+        if (submitResult.isFailure) return Result.failure(submitResult.exceptionOrNull()!!)
+
+        return try {
+            val refreshed = db.collection(COLLECTION_ONLINE_ROOMS)
+                .document(room.roomCode)
+                .get()
+                .await()
+                .toObject(OnlineRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            Result.success(refreshed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.success(null)
         }
     }
 
@@ -552,6 +838,137 @@ class OnlineRoomRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Atomically updates only the current signed-in member's own presence heartbeat entry.
+     * Uses dotted path `presence.<uid>` so concurrent updates from other players never conflict.
+     */
+    suspend fun updatePresence(roomCode: String, active: Boolean): Result<Unit> {
+        val code = normalizeCode(roomCode)
+        if (code.length != 6) return Result.success(Unit)
+        val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() } ?: return Result.success(Unit)
+        val path = "$COLLECTION_ONLINE_ROOMS/$code"
+        return try {
+            db.collection(COLLECTION_ONLINE_ROOMS)
+                .document(code)
+                .update(
+                    mapOf(
+                        "presence.$uid" to mapOf(
+                            "active" to active,
+                            "seenAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Room may have finished or been deleted while a background heartbeat was in flight.
+            Log.d("OnlineRoomRepo", "Presence update skipped for $path (active=$active): ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Atomically updates the current signed-in member's waiting-room readiness state.
+     */
+    suspend fun setPlayerReady(roomCode: String, ready: Boolean): Result<Unit> {
+        val code = normalizeCode(roomCode)
+        val path = "$COLLECTION_ONLINE_ROOMS/$code"
+        return try {
+            val uid = requireUserId()
+            require(code.length == 6) { "Código de sala inválido." }
+            db.collection(COLLECTION_ONLINE_ROOMS)
+                .document(code)
+                .update(mapOf("readyMap.$uid" to ready))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Real-time stream of up to the latest 80 chat messages in an online room.
+     */
+    fun observeChatMessages(roomCode: String): Flow<List<RoomChatMessage>> = flow {
+        val uid = requireUserId()
+        val normalized = normalizeCode(roomCode)
+        val path = "$COLLECTION_ONLINE_ROOMS/$normalized/$COLLECTION_MESSAGES"
+        emitAll(
+            db.collection(COLLECTION_ONLINE_ROOMS)
+                .document(normalized)
+                .collection(COLLECTION_MESSAGES)
+                .orderBy("createdAt", Query.Direction.ASCENDING)
+                .limitToLast(80)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        RoomChatMessage::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    /**
+     * Posts a validated, immutable chat message into the room's `messages` subcollection.
+     */
+    suspend fun sendChatMessage(
+        roomCode: String,
+        text: String,
+        senderName: String,
+        senderCornerId: Int,
+        senderAvatarId: String = ""
+    ): Result<Unit> {
+        val code = normalizeCode(roomCode)
+        val path = "$COLLECTION_ONLINE_ROOMS/$code/$COLLECTION_MESSAGES"
+        return try {
+            val uid = requireUserId()
+            val cleanText = text.trim().take(240)
+            require(cleanText.isNotEmpty()) { "Escribe un mensaje antes de enviar." }
+            val safeName = senderName.trim().take(18).ifBlank { "Jugador" }
+            val safeCorner = senderCornerId.coerceIn(0, 5).toLong()
+            val safeAvatar = senderAvatarId.trim().take(24)
+
+            val payload = buildMap<String, Any> {
+                put("roomCode", code)
+                put("senderUid", uid)
+                put("senderName", safeName)
+                put("senderCornerId", safeCorner)
+                if (safeAvatar.isNotBlank()) put("senderAvatarId", safeAvatar)
+                put("text", cleanText)
+                put("createdAt", FieldValue.serverTimestamp())
+            }
+
+            db.collection(COLLECTION_ONLINE_ROOMS)
+                .document(code)
+                .collection(COLLECTION_MESSAGES)
+                .add(payload)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
     }

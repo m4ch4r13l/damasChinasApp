@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.dp
 import com.example.game.PieceStyle
 import com.example.game.PlayerAvatar
 import com.example.game.StarCorner
-import com.example.ui.theme.BrassGoldBright
+import com.example.ui.theme.DamasTheme
 
 private data class AvatarVisualSpec(
     val icon: ImageVector,
@@ -77,7 +77,7 @@ private fun PlayerAvatar.visualSpec(): AvatarVisualSpec = when (this) {
 fun PlayerAvatarBadge(
     avatar: PlayerAvatar,
     size: Dp = 36.dp,
-    ringColor: Color = BrassGoldBright,
+    ringColor: Color = DamasTheme.palette.accentBright,
     modifier: Modifier = Modifier
 ) {
     val spec = avatar.visualSpec()
@@ -106,6 +106,7 @@ fun PieceStylePreview(
     modifier: Modifier = Modifier
 ) {
     val palette = corner.marblePalette()
+    val filigreeBright = DamasTheme.palette.accentBright
     Canvas(modifier = modifier.size(size)) {
         val radius = (this.size.minDimension * 0.40f)
         val center = Offset(this.size.width / 2f, this.size.height / 2f)
@@ -118,7 +119,7 @@ fun PieceStylePreview(
             isSelected = false,
             pulse = 1f,
             subtleTurnGlow = false,
-            filigreeBright = BrassGoldBright
+            filigreeBright = filigreeBright
         )
     }
 }

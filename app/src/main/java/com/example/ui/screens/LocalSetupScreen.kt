@@ -49,9 +49,7 @@ import com.example.ui.components.BrassRuleDivider
 import com.example.ui.components.MarbleDot
 import com.example.ui.components.ScreenTopHeader
 import com.example.ui.components.StarColorSelectorPanel
-import com.example.ui.theme.BrassGold
-import com.example.ui.theme.BrassGoldBright
-import com.example.ui.theme.EspressoDark
+import com.example.ui.theme.DamasTheme
 
 @Composable
 fun LocalSetupScreen(
@@ -70,6 +68,7 @@ fun LocalSetupScreen(
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
+    val ui = DamasTheme.palette
 
     val playerCount = colorConfig.playerCount
     val activeCorners = colorConfig.activeCornersClockwise()
@@ -131,14 +130,14 @@ fun LocalSetupScreen(
                                     .clip(shape)
                                     .background(
                                         brush = if (selected) {
-                                            Brush.horizontalGradient(listOf(BrassGoldBright, BrassGold))
+                                            Brush.horizontalGradient(listOf(ui.accentBright, ui.accent))
                                         } else {
-                                            Brush.horizontalGradient(listOf(Color(0xFF1A110C), Color(0xFF1A110C)))
+                                            Brush.horizontalGradient(listOf(ui.bgCardDeep, ui.bgCardDeep))
                                         }
                                     )
                                     .border(
                                         width = 1.dp,
-                                        color = if (selected) BrassGoldBright else BrassGold.copy(alpha = 0.25f),
+                                        color = if (selected) ui.accentBright else ui.accent.copy(alpha = 0.25f),
                                         shape = shape
                                     )
                                     .clickable { onSelectPlayerCount(count) }
@@ -148,7 +147,7 @@ fun LocalSetupScreen(
                                 Text(
                                     text = "$count",
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = if (selected) EspressoDark else MaterialTheme.colorScheme.onSurface
+                                    color = if (selected) ui.onAccent else MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
@@ -166,14 +165,14 @@ fun LocalSetupScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(11.dp))
-                                .background(BrassGold.copy(alpha = 0.14f))
-                                .border(1.dp, BrassGold.copy(alpha = 0.35f), RoundedCornerShape(11.dp)),
+                                .background(ui.accent.copy(alpha = 0.14f))
+                                .border(1.dp, ui.accent.copy(alpha = 0.35f), RoundedCornerShape(11.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.SmartToy,
                                 contentDescription = null,
-                                tint = BrassGoldBright,
+                                tint = ui.accentBright,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -207,7 +206,7 @@ fun LocalSetupScreen(
                         Text(
                             text = "$botCount",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = BrassGoldBright
+                            color = ui.accentBright
                         )
                         IconButton(
                             onClick = { onSelectBotCount(botCount + 1) },
@@ -246,14 +245,14 @@ fun LocalSetupScreen(
                                         .clip(shape)
                                         .background(
                                             brush = if (selected) {
-                                                Brush.horizontalGradient(listOf(BrassGoldBright, BrassGold))
+                                                Brush.horizontalGradient(listOf(ui.accentBright, ui.accent))
                                             } else {
-                                                Brush.horizontalGradient(listOf(Color(0xFF1A110C), Color(0xFF1A110C)))
+                                                Brush.horizontalGradient(listOf(ui.bgCardDeep, ui.bgCardDeep))
                                             }
                                         )
                                         .border(
                                             width = 1.dp,
-                                            color = if (selected) BrassGoldBright else BrassGold.copy(alpha = 0.25f),
+                                            color = if (selected) ui.accentBright else ui.accent.copy(alpha = 0.25f),
                                             shape = shape
                                         )
                                         .clickable { onSelectCpuDifficulty(diff) }
@@ -263,7 +262,7 @@ fun LocalSetupScreen(
                                     Text(
                                         text = diff.labelEs,
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = if (selected) EspressoDark else MaterialTheme.colorScheme.onSurface
+                                        color = if (selected) ui.onAccent else MaterialTheme.colorScheme.onSurface
                                     )
                                 }
                             }
@@ -286,7 +285,7 @@ fun LocalSetupScreen(
                     Text(
                         text = "ORDEN DE TURNOS",
                         style = MaterialTheme.typography.labelSmall,
-                        color = BrassGold
+                        color = ui.accent
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -299,7 +298,7 @@ fun LocalSetupScreen(
                                 Text(
                                     text = "${index + 1}.",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = BrassGoldBright,
+                                    color = ui.accentBright,
                                     modifier = Modifier.width(22.dp)
                                 )
                                 MarbleDot(corner = corner, size = 18.dp)
@@ -325,8 +324,8 @@ fun LocalSetupScreen(
                 onClick = onStartMatch,
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = BrassGold,
-                    contentColor = EspressoDark
+                    containerColor = ui.accent,
+                    contentColor = ui.onAccent
                 ),
                 modifier = Modifier
                     .fillMaxWidth()

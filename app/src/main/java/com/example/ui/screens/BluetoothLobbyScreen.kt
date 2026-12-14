@@ -58,10 +58,7 @@ import com.example.ui.components.LobbyPlayersCard
 import com.example.ui.components.ScreenTopHeader
 import com.example.ui.components.SegmentedModeToggle
 import com.example.ui.components.StarColorSelectorPanel
-import com.example.ui.theme.BrassGold
-import com.example.ui.theme.BrassGoldBright
-import com.example.ui.theme.EspressoDark
-import com.example.ui.theme.SageEmerald
+import com.example.ui.theme.DamasTheme
 import com.example.viewmodel.DamasUiState
 
 @Composable
@@ -81,6 +78,7 @@ fun BluetoothLobbyScreen(
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
+    val ui = DamasTheme.palette
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -153,7 +151,7 @@ fun BluetoothLobbyScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Security,
                                 contentDescription = null,
-                                tint = BrassGoldBright
+                                tint = ui.accentBright
                             )
                             Text(
                                 text = "Permisos de Bluetooth",
@@ -174,8 +172,8 @@ fun BluetoothLobbyScreen(
                             },
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = BrassGold,
-                                contentColor = EspressoDark
+                                containerColor = ui.accent,
+                                contentColor = ui.onAccent
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -211,8 +209,8 @@ fun BluetoothLobbyScreen(
                             },
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = BrassGold,
-                                contentColor = EspressoDark
+                                containerColor = ui.accent,
+                                contentColor = ui.onAccent
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -249,11 +247,11 @@ fun BluetoothLobbyScreen(
                                     .size(42.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(
-                                        (if (state.btHosting) SageEmerald else BrassGold).copy(alpha = 0.16f)
+                                        (if (state.btHosting) ui.statusSuccess else ui.accent).copy(alpha = 0.16f)
                                     )
                                     .border(
                                         1.dp,
-                                        (if (state.btHosting) SageEmerald else BrassGold).copy(alpha = 0.4f),
+                                        (if (state.btHosting) ui.statusSuccess else ui.accent).copy(alpha = 0.4f),
                                         RoundedCornerShape(12.dp)
                                     ),
                                 contentAlignment = Alignment.Center
@@ -261,7 +259,7 @@ fun BluetoothLobbyScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Bluetooth,
                                     contentDescription = null,
-                                    tint = if (state.btHosting) SageEmerald else BrassGoldBright,
+                                    tint = if (state.btHosting) ui.statusSuccess else ui.accentBright,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -296,7 +294,7 @@ fun BluetoothLobbyScreen(
                                         discoverableLauncher.launch(intent)
                                     },
                                     shape = RoundedCornerShape(14.dp),
-                                    border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.5f)),
+                                    border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.5f)),
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(48.dp)
@@ -309,7 +307,7 @@ fun BluetoothLobbyScreen(
                                 OutlinedButton(
                                     onClick = onStopHost,
                                     shape = RoundedCornerShape(14.dp),
-                                    border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.35f)),
+                                    border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.35f)),
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(48.dp)
@@ -325,8 +323,8 @@ fun BluetoothLobbyScreen(
                                 onClick = onStartHost,
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = BrassGold,
-                                    contentColor = EspressoDark
+                                    containerColor = ui.accent,
+                                    contentColor = ui.onAccent
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -381,7 +379,7 @@ fun BluetoothLobbyScreen(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(20.dp),
                                     strokeWidth = 2.5.dp,
-                                    color = BrassGoldBright
+                                    color = ui.accentBright
                                 )
                                 Text(
                                     text = "Conectado. Esperando al anfitrión...",
@@ -396,8 +394,8 @@ fun BluetoothLobbyScreen(
                             enabled = !state.btScanning && !state.btConnecting,
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = BrassGold,
-                                contentColor = EspressoDark
+                                containerColor = ui.accent,
+                                contentColor = ui.onAccent
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -408,7 +406,7 @@ fun BluetoothLobbyScreen(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(20.dp),
                                     strokeWidth = 2.5.dp,
-                                    color = EspressoDark
+                                    color = ui.onAccent
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
@@ -451,8 +449,8 @@ fun BluetoothLobbyScreen(
                     enabled = state.lobbyPlayers.size >= 2,
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = BrassGold,
-                        contentColor = EspressoDark
+                        containerColor = ui.accent,
+                        contentColor = ui.onAccent
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -482,6 +480,7 @@ private fun BluetoothDeviceListCard(
     onSelect: (BluetoothPeerDevice) -> Unit,
     emptyHint: String? = null
 ) {
+    val ui = DamasTheme.palette
     ArtisanalPanel(contentPadding = 16.dp) {
         Text(
             text = title,
@@ -505,8 +504,8 @@ private fun BluetoothDeviceListCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(shape)
-                            .background(Color(0xFF1A110C))
-                            .border(1.dp, BrassGold.copy(alpha = 0.25f), shape)
+                            .background(ui.bgCardDeep)
+                            .border(1.dp, ui.accent.copy(alpha = 0.25f), shape)
                             .clickable(enabled = enabled) { onSelect(device) }
                             .testTag("bt_device_${device.address}")
                             .padding(14.dp),
@@ -515,7 +514,7 @@ private fun BluetoothDeviceListCard(
                         Icon(
                             imageVector = Icons.Rounded.Devices,
                             contentDescription = null,
-                            tint = BrassGoldBright
+                            tint = ui.accentBright
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -533,7 +532,7 @@ private fun BluetoothDeviceListCard(
                         Text(
                             text = "Conectar",
                             style = MaterialTheme.typography.labelLarge,
-                            color = BrassGoldBright
+                            color = ui.accentBright
                         )
                     }
                 }

@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.audio.GameSoundEngine
 import com.example.data.UserPreferencesStore
 import com.example.game.AnimationSpeed
+import com.example.game.AppUiTheme
 import com.example.game.BoardColorConfig
 import com.example.game.ChineseCheckersBot
 import com.example.game.ChineseCheckersEngine
@@ -31,6 +32,9 @@ import com.example.network.WifiLanTransport
 import com.example.online.UserProfileRepository
 import com.example.online.authStateFlow
 import com.example.ui.components.BoardVisualTheme
+import com.example.update.AppUpdateChecker
+import com.example.update.AppUpdateInfo
+import com.example.update.UpdateCheckResult
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.Dispatchers
@@ -78,6 +82,7 @@ data class DamasUiState(
     val sessionMode: SessionMode = SessionMode.LOCAL,
     val playerName: String = defaultDeviceName(),
     val playerAvatar: PlayerAvatar = PlayerAvatar.CROWN,
+    val uiTheme: AppUiTheme = AppUiTheme.CLASSIC_GOLD,
     val boardTheme: BoardVisualTheme = BoardVisualTheme.IMPERIAL_WALNUT,
     val pieceStyle: PieceStyle = PieceStyle.CAT_EYE,
     val cpuDifficulty: CpuDifficulty = CpuDifficulty.MEDIUM,
@@ -89,6 +94,9 @@ data class DamasUiState(
     val isCloudProfileSynced: Boolean = false,
     val showRulesDialog: Boolean = false,
     val banner: BannerMessage? = null,
+    val availableUpdate: AppUpdateInfo? = null,
+    val updateCheckInProgress: Boolean = false,
+    val updateStatusMessage: String? = null,
 
     // Local setup (includes opposing color lines & player color choice)
     val localColorConfig: BoardColorConfig = BoardColorConfig(playerCount = 2),
@@ -162,6 +170,7 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
     private var cloudProfileObserveJob: Job? = null
     private var namePersistJob: Job? = null
     private var volumePersistJob: Job? = null
+    private var updateCheckJob: Job? = null
     private var lastLobbyPlayerCount: Int = 0
     private val undoHistory = ArrayDeque<GameState>()
     private var animationSeq = 0
@@ -183,6 +192,7 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                     state.copy(
                         playerName = saved.playerName.ifBlank { state.playerName },
                         playerAvatar = saved.avatar,
+                        uiTheme = saved.uiTheme,
                         boardTheme = BoardVisualTheme.fromName(saved.boardThemeName),
                         pieceStyle = saved.pieceStyle,
                         cpuDifficulty = saved.cpuDifficulty,
@@ -195,6 +205,78 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         observeAccountProfileSync()
+        checkForAppUpdates(manual = false)
+    }
+
+    fun checkForAppUpdates(manual: Boolean = true) {
+        if (updateCheckJob?.isActive == true) return
+        updateCheckJob = viewModelScope.launch {
+            if (manual) {
+                _uiState.update {
+                    it.copy(
+                        updateCheckInProgress = true,
+                        updateStatusMessage = null
+                    )
+                }
+            }
+            when (val result = AppUpdateChecker.checkForUpdate()) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    _uiState.update {
+                        it.copy(
+                            availableUpdate = result.info,
+                            updateCheckInProgress = false,
+                            updateStatusMessage = "Nueva versión v${result.info.latestVersion} disponible."
+                        )
+                    }
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    _uiState.update {
+                        it.copy(
+                            updateCheckInProgress = false,
+                            updateStatusMessage = if (manual) {
+                                "Ya tienes la versión más reciente (v${result.currentVersion})."
+                            } else {
+                                it.updateStatusMessage
+                            }
+                        )
+                    }
+                }
+                UpdateCheckResult.NotConfigured -> {
+                    _uiState.update {
+                        it.copy(
+                            updateCheckInProgress = false,
+                            updateStatusMessage = if (manual) {
+                                "Configura tu usuario y repositorio de GitHub en build.gradle.kts y version.json."
+                            } else {
+                                it.updateStatusMessage
+                            }
+                        )
+                    }
+                }
+                is UpdateCheckResult.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            updateCheckInProgress = false,
+                            updateStatusMessage = if (manual) result.message else it.updateStatusMessage
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun dismissAvailableUpdate() {
+        _uiState.update { it.copy(availableUpdate = null) }
+    }
+
+    fun downloadAvailableUpdate() {
+        val update = _uiState.value.availableUpdate ?: return
+        val opened = AppUpdateChecker.openUpdateDownloadInBrowser(getApplication(), update.apkUrl)
+        if (opened) {
+            _uiState.update { it.copy(availableUpdate = null) }
+        } else {
+            showBanner("No se pudo abrir el navegador para descargar la actualización.", isError = true)
+        }
     }
 
     private fun observeAccountProfileSync() {
@@ -246,6 +328,7 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         return UserPreferences(
             playerName = s.playerName.trim().take(18),
             avatarId = s.playerAvatar.id,
+            uiThemeName = s.uiTheme.wireValue,
             boardThemeName = s.boardTheme.name,
             pieceStyleName = s.pieceStyle.wireValue,
             cpuDifficultyName = s.cpuDifficulty.wireValue,
@@ -297,6 +380,15 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(playerAvatar = avatar) }
         viewModelScope.launch {
             prefsStore.saveAvatar(avatar)
+            pushCloudProfileSnapshot()
+        }
+    }
+
+    fun selectUiTheme(theme: AppUiTheme) {
+        soundEngine.playMenuTap()
+        _uiState.update { it.copy(uiTheme = theme) }
+        viewModelScope.launch {
+            prefsStore.saveUiTheme(theme)
             pushCloudProfileSnapshot()
         }
     }

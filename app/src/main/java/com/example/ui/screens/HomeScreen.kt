@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.game.AppUiTheme
 import com.example.game.CpuDifficulty
 import com.example.game.PieceStyle
 import com.example.game.PlayerAvatar
@@ -66,16 +67,13 @@ import com.example.ui.components.MarbleDot
 import com.example.ui.components.PieceStylePreview
 import com.example.ui.components.PlayerAvatarBadge
 import com.example.ui.components.marblePalette
-import com.example.ui.theme.BrassGold
-import com.example.ui.theme.BrassGoldBright
-import com.example.ui.theme.EspressoDark
-import com.example.ui.theme.PanelBottomDeep
-import com.example.ui.theme.PanelTopHighlight
+import com.example.ui.theme.DamasTheme
 
 @Composable
 fun HomeScreen(
     playerName: String,
     playerAvatar: PlayerAvatar,
+    uiTheme: AppUiTheme = AppUiTheme.CLASSIC_GOLD,
     boardTheme: BoardVisualTheme,
     pieceStyle: PieceStyle,
     cpuDifficulty: CpuDifficulty,
@@ -88,6 +86,7 @@ fun HomeScreen(
     onOpenRules: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val ui = DamasTheme.palette
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
@@ -116,9 +115,9 @@ fun HomeScreen(
                             Brush.verticalGradient(
                                 colorStops = arrayOf(
                                     0.0f to Color.Black.copy(alpha = 0.25f),
-                                    0.45f to Color(0xFF17100C).copy(alpha = 0.45f),
-                                    0.82f to EspressoDark.copy(alpha = 0.90f),
-                                    1.0f to EspressoDark
+                                    0.45f to ui.bgApp.copy(alpha = 0.55f),
+                                    0.82f to ui.bgApp.copy(alpha = 0.92f),
+                                    1.0f to ui.bgApp
                                 )
                             )
                         )
@@ -126,8 +125,8 @@ fun HomeScreen(
 
                 Surface(
                     shape = CircleShape,
-                    color = Color(0xFF160F0B).copy(alpha = 0.72f),
-                    border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.45f)),
+                    color = ui.bgCardDeep.copy(alpha = 0.78f),
+                    border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(16.dp)
@@ -141,7 +140,7 @@ fun HomeScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
                             contentDescription = stringResource(R.string.cd_rules),
-                            tint = BrassGoldBright
+                            tint = ui.accentBright
                         )
                     }
                 }
@@ -163,7 +162,7 @@ fun HomeScreen(
                         Text(
                             text = "EDICIÓN DE MESA",
                             style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.8.sp),
-                            color = BrassGoldBright
+                            color = ui.accentBright
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
@@ -184,6 +183,7 @@ fun HomeScreen(
                 EngravedNameplate(
                     playerName = playerName,
                     playerAvatar = playerAvatar,
+                    uiTheme = uiTheme,
                     boardTheme = boardTheme,
                     pieceStyle = pieceStyle,
                     cpuDifficulty = cpuDifficulty,
@@ -235,19 +235,21 @@ fun HomeScreen(
 private fun EngravedNameplate(
     playerName: String,
     playerAvatar: PlayerAvatar,
+    uiTheme: AppUiTheme,
     boardTheme: BoardVisualTheme,
     pieceStyle: PieceStyle,
     cpuDifficulty: CpuDifficulty,
     onPlayerNameChange: (String) -> Unit,
     onOpenProfile: () -> Unit
 ) {
+    val ui = DamasTheme.palette
     val shape = RoundedCornerShape(18.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(Color(0xFF1C130E))
-            .border(1.dp, BrassGold.copy(alpha = 0.30f), shape)
+            .background(ui.bgCardBottom)
+            .border(1.dp, ui.accent.copy(alpha = 0.30f), shape)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -266,7 +268,7 @@ private fun EngravedNameplate(
                 PlayerAvatarBadge(
                     avatar = playerAvatar,
                     size = 44.dp,
-                    ringColor = BrassGoldBright
+                    ringColor = ui.accentBright
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))
@@ -274,7 +276,7 @@ private fun EngravedNameplate(
                 Text(
                     text = "JUGADOR · ${playerAvatar.labelEs.uppercase()}",
                     style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp),
-                    color = BrassGold
+                    color = ui.accent
                 )
                 Box(modifier = Modifier.fillMaxWidth()) {
                     if (playerName.isEmpty()) {
@@ -291,7 +293,7 @@ private fun EngravedNameplate(
                         textStyle = MaterialTheme.typography.titleMedium.copy(
                             color = MaterialTheme.colorScheme.onSurface
                         ),
-                        cursorBrush = SolidColor(BrassGoldBright),
+                        cursorBrush = SolidColor(ui.accentBright),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("player_name_input")
@@ -301,7 +303,7 @@ private fun EngravedNameplate(
             Icon(
                 imageVector = Icons.Rounded.Edit,
                 contentDescription = null,
-                tint = BrassGold.copy(alpha = 0.65f),
+                tint = ui.accent.copy(alpha = 0.65f),
                 modifier = Modifier.size(16.dp)
             )
         }
@@ -310,8 +312,8 @@ private fun EngravedNameplate(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF261A13))
-                .border(1.dp, BrassGold.copy(alpha = 0.22f), RoundedCornerShape(12.dp))
+                .background(ui.bgCardElevated)
+                .border(1.dp, ui.accent.copy(alpha = 0.24f), RoundedCornerShape(12.dp))
                 .clickable(onClick = onOpenProfile)
                 .testTag("home_customize_button")
                 .padding(horizontal = 10.dp, vertical = 7.dp),
@@ -324,7 +326,7 @@ private fun EngravedNameplate(
                 size = 22.dp
             )
             Text(
-                text = "${boardTheme.labelEs} · ${pieceStyle.labelEs} · CPU ${cpuDifficulty.labelEs}",
+                text = "${uiTheme.labelEs} · ${boardTheme.labelEs} · ${pieceStyle.labelEs}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -333,8 +335,8 @@ private fun EngravedNameplate(
             )
             Surface(
                 shape = CircleShape,
-                color = BrassGold.copy(alpha = 0.16f),
-                border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.40f))
+                color = ui.accent.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.40f))
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
@@ -344,13 +346,13 @@ private fun EngravedNameplate(
                     Icon(
                         imageVector = Icons.Rounded.Tune,
                         contentDescription = null,
-                        tint = BrassGoldBright,
+                        tint = ui.accentBright,
                         modifier = Modifier.size(13.dp)
                     )
                     Text(
                         text = "Personalizar",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = BrassGoldBright
+                        color = ui.accentBright
                     )
                 }
             }
@@ -362,6 +364,7 @@ private fun EngravedNameplate(
 private fun FeaturedOnlineTile(
     onClick: () -> Unit
 ) {
+    val ui = DamasTheme.palette
     val shape = RoundedCornerShape(22.dp)
     Box(
         modifier = Modifier
@@ -369,13 +372,13 @@ private fun FeaturedOnlineTile(
             .clip(shape)
             .background(
                 Brush.linearGradient(
-                    colors = listOf(Color(0xFF3E291D), Color(0xFF231610), Color(0xFF19100C))
+                    colors = listOf(ui.bgHighlightTop, ui.bgHighlightBottom, ui.bgCardDeep)
                 )
             )
             .border(
                 width = 1.4.dp,
                 brush = Brush.linearGradient(
-                    listOf(BrassGoldBright.copy(alpha = 0.80f), BrassGold.copy(alpha = 0.22f))
+                    listOf(ui.accentBright.copy(alpha = 0.80f), ui.accent.copy(alpha = 0.22f))
                 ),
                 shape = shape
             )
@@ -385,7 +388,7 @@ private fun FeaturedOnlineTile(
         Canvas(modifier = Modifier.matchParentSize()) {
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(BrassGold.copy(alpha = 0.16f), Color.Transparent),
+                    colors = listOf(ui.accent.copy(alpha = 0.18f), Color.Transparent),
                     center = Offset(size.width * 0.90f, size.height * 0.15f),
                     radius = size.width * 0.52f
                 ),
@@ -393,7 +396,7 @@ private fun FeaturedOnlineTile(
                 center = Offset(size.width * 0.90f, size.height * 0.15f)
             )
             drawCircle(
-                color = BrassGold.copy(alpha = 0.12f),
+                color = ui.accent.copy(alpha = 0.14f),
                 radius = size.height * 0.72f,
                 center = Offset(size.width * 0.94f, size.height * 0.18f),
                 style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx())
@@ -419,13 +422,13 @@ private fun FeaturedOnlineTile(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(Brush.linearGradient(listOf(BrassGoldBright, BrassGold))),
+                            .background(Brush.linearGradient(listOf(ui.accentBright, ui.accent))),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Public,
                             contentDescription = null,
-                            tint = EspressoDark,
+                            tint = ui.onAccent,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -435,14 +438,14 @@ private fun FeaturedOnlineTile(
                             letterSpacing = 1.4.sp,
                             fontWeight = FontWeight.Bold
                         ),
-                        color = BrassGoldBright
+                        color = ui.accentBright
                     )
                 }
 
                 Surface(
                     shape = CircleShape,
-                    color = BrassGold.copy(alpha = 0.18f),
-                    border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.45f))
+                    color = ui.accent.copy(alpha = 0.18f),
+                    border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.45f))
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -452,12 +455,12 @@ private fun FeaturedOnlineTile(
                         Text(
                             text = "Entrar",
                             style = MaterialTheme.typography.labelMedium,
-                            color = BrassGoldBright
+                            color = ui.accentBright
                         )
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                             contentDescription = null,
-                            tint = BrassGoldBright,
+                            tint = ui.accentBright,
                             modifier = Modifier.size(14.dp)
                         )
                     }
@@ -488,6 +491,7 @@ private fun CompactTableTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val ui = DamasTheme.palette
     val shape = RoundedCornerShape(20.dp)
     Box(
         modifier = modifier
@@ -495,13 +499,13 @@ private fun CompactTableTile(
             .clip(shape)
             .background(
                 Brush.verticalGradient(
-                    listOf(PanelTopHighlight.copy(alpha = 0.90f), PanelBottomDeep)
+                    listOf(ui.bgCardTop.copy(alpha = 0.90f), ui.bgCardBottom)
                 )
             )
             .border(
                 width = 1.dp,
                 brush = Brush.verticalGradient(
-                    listOf(accentColor.copy(alpha = 0.55f), BrassGold.copy(alpha = 0.14f))
+                    listOf(accentColor.copy(alpha = 0.55f), ui.accent.copy(alpha = 0.16f))
                 ),
                 shape = shape
             )
@@ -554,6 +558,7 @@ private fun CompactTableTile(
 private fun LocalPracticeStrip(
     onClick: () -> Unit
 ) {
+    val ui = DamasTheme.palette
     val shape = RoundedCornerShape(20.dp)
     Row(
         modifier = Modifier
@@ -562,10 +567,10 @@ private fun LocalPracticeStrip(
             .clip(shape)
             .background(
                 Brush.horizontalGradient(
-                    listOf(Color(0xFF281B14), Color(0xFF1D130E))
+                    listOf(ui.bgCardElevated, ui.bgCardBottom)
                 )
             )
-            .border(1.dp, BrassGold.copy(alpha = 0.30f), shape)
+            .border(1.dp, ui.accent.copy(alpha = 0.30f), shape)
             .clickable(onClick = onClick)
             .testTag("mode_local_card")
             .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -575,14 +580,14 @@ private fun LocalPracticeStrip(
             modifier = Modifier
                 .size(44.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(BrassGold.copy(alpha = 0.14f))
-                .border(1.dp, BrassGold.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+                .background(ui.accent.copy(alpha = 0.14f))
+                .border(1.dp, ui.accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Rounded.Groups,
                 contentDescription = null,
-                tint = BrassGoldBright,
+                tint = ui.accentBright,
                 modifier = Modifier.size(24.dp)
             )
         }
@@ -602,7 +607,7 @@ private fun LocalPracticeStrip(
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
             contentDescription = null,
-            tint = BrassGold
+            tint = ui.accent
         )
     }
 }

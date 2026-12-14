@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -14,11 +15,17 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.online.OnlineTurnWorkScheduler
+import com.example.online.RoomNotificationHelper
+import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.FloatingStatusBanner
 import com.example.ui.components.RulesDialog
 import com.example.ui.components.tabletopBackdrop
@@ -32,74 +39,125 @@ import com.example.ui.screens.WifiLobbyScreen
 import com.example.ui.theme.DamasChinasTheme
 import com.example.viewmodel.AppScreen
 import com.example.viewmodel.DamasViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 
 class MainActivity : ComponentActivity() {
+    private var pendingOnlineRoomCode by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleNotificationIntent(intent)
+        if (Firebase.auth.currentUser != null) {
+            OnlineTurnWorkScheduler.ensurePeriodicTurnSync(applicationContext)
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
         setContent {
-            DamasChinasTheme {
-                DamasChinasApp()
-            }
+            DamasChinasApp(
+                pendingOnlineRoomCode = pendingOnlineRoomCode,
+                onConsumePendingOnlineRoomCode = { pendingOnlineRoomCode = null }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNotificationIntent(intent)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (Firebase.auth.currentUser != null) {
+            OnlineTurnWorkScheduler.ensurePeriodicTurnSync(applicationContext)
+            OnlineTurnWorkScheduler.scheduleQuickBackgroundCheck(applicationContext)
+        }
+    }
+
+    private fun handleNotificationIntent(intent: Intent?) {
+        val code = intent?.getStringExtra(RoomNotificationHelper.EXTRA_OPEN_ROOM_CODE)
+            ?.trim()
+            ?.uppercase()
+            ?.takeIf { it.length == 6 }
+        if (code != null) {
+            pendingOnlineRoomCode = code
+            intent.removeExtra(RoomNotificationHelper.EXTRA_OPEN_ROOM_CODE)
         }
     }
 }
 
 @Composable
-fun DamasChinasApp(viewModel: DamasViewModel = viewModel()) {
+fun DamasChinasApp(
+    viewModel: DamasViewModel = viewModel(),
+    pendingOnlineRoomCode: String? = null,
+    onConsumePendingOnlineRoomCode: () -> Unit = {}
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.safeDrawing
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .tabletopBackdrop()
-                .padding(innerPadding)
-        ) {
-            when (state.screen) {
-                AppScreen.HOME -> HomeScreen(
-                    playerName = state.playerName,
-                    playerAvatar = state.playerAvatar,
-                    boardTheme = state.boardTheme,
-                    pieceStyle = state.pieceStyle,
-                    cpuDifficulty = state.cpuDifficulty,
-                    onPlayerNameChange = viewModel::updatePlayerName,
-                    onOpenProfile = { viewModel.setShowProfileDialog(true) },
-                    onOpenOnlineMultiplayer = viewModel::openOnlineCloud,
-                    onOpenWifiMultiplayer = viewModel::openWifiLobby,
-                    onOpenBluetoothMultiplayer = viewModel::openBluetoothLobby,
-                    onOpenLocalGame = viewModel::openLocalSetup,
-                    onOpenRules = { viewModel.setShowRules(true) }
-                )
+    LaunchedEffect(pendingOnlineRoomCode) {
+        if (!pendingOnlineRoomCode.isNullOrBlank()) {
+            viewModel.openOnlineCloud()
+        }
+    }
 
-                AppScreen.ONLINE_CLOUD -> OnlineFeatureHost(
-                    preferredPlayerName = state.playerName,
-                    playerAvatar = state.playerAvatar,
-                    boardTheme = state.boardTheme,
-                    pieceStyle = state.pieceStyle,
-                    animationsEnabled = state.animationsEnabled,
-                    animationSpeed = state.animationSpeed,
-                    soundEnabled = state.soundEnabled,
-                    onSelectBoardTheme = viewModel::selectBoardTheme,
-                    onSelectPieceStyle = viewModel::selectPieceStyle,
-                    onToggleSound = { viewModel.setSoundEnabled(!state.soundEnabled) },
-                    onPlayMenuSound = viewModel::playMenuSound,
-                    onPlayPieceSelectSound = viewModel::playPieceSelectSound,
-                    onPlayPieceHopSound = viewModel::playPieceHopSound,
-                    onPlayRoomConnectedSound = viewModel::playRoomConnectedSound,
-                    onPlayVictorySound = viewModel::playVictorySound,
-                    onPlayMatchEndSound = viewModel::playMatchEndSound,
-                    onOpenProfile = { viewModel.setShowProfileDialog(true) },
-                    onOpenRules = { viewModel.setShowRules(true) },
-                    onBackHome = viewModel::navigateHome
-                )
+    DamasChinasTheme(uiTheme = state.uiTheme) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets.safeDrawing
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .tabletopBackdrop()
+                    .padding(innerPadding)
+            ) {
+                when (state.screen) {
+                    AppScreen.HOME -> HomeScreen(
+                        playerName = state.playerName,
+                        playerAvatar = state.playerAvatar,
+                        uiTheme = state.uiTheme,
+                        boardTheme = state.boardTheme,
+                        pieceStyle = state.pieceStyle,
+                        cpuDifficulty = state.cpuDifficulty,
+                        onPlayerNameChange = viewModel::updatePlayerName,
+                        onOpenProfile = { viewModel.setShowProfileDialog(true) },
+                        onOpenOnlineMultiplayer = viewModel::openOnlineCloud,
+                        onOpenWifiMultiplayer = viewModel::openWifiLobby,
+                        onOpenBluetoothMultiplayer = viewModel::openBluetoothLobby,
+                        onOpenLocalGame = viewModel::openLocalSetup,
+                        onOpenRules = { viewModel.setShowRules(true) }
+                    )
+
+                    AppScreen.ONLINE_CLOUD -> OnlineFeatureHost(
+                        preferredPlayerName = state.playerName,
+                        playerAvatar = state.playerAvatar,
+                        uiTheme = state.uiTheme,
+                        boardTheme = state.boardTheme,
+                        pieceStyle = state.pieceStyle,
+                        defaultCpuDifficulty = state.cpuDifficulty,
+                        animationsEnabled = state.animationsEnabled,
+                        animationSpeed = state.animationSpeed,
+                        soundEnabled = state.soundEnabled,
+                        pendingRoomCodeToOpen = pendingOnlineRoomCode,
+                        onConsumedPendingRoomCode = onConsumePendingOnlineRoomCode,
+                        onSelectUiTheme = viewModel::selectUiTheme,
+                        onSelectBoardTheme = viewModel::selectBoardTheme,
+                        onSelectPieceStyle = viewModel::selectPieceStyle,
+                        onToggleSound = { viewModel.setSoundEnabled(!state.soundEnabled) },
+                        onPlayMenuSound = viewModel::playMenuSound,
+                        onPlayPieceSelectSound = viewModel::playPieceSelectSound,
+                        onPlayPieceHopSound = viewModel::playPieceHopSound,
+                        onPlayRoomConnectedSound = viewModel::playRoomConnectedSound,
+                        onPlayVictorySound = viewModel::playVictorySound,
+                        onPlayMatchEndSound = viewModel::playMatchEndSound,
+                        onOpenProfile = { viewModel.setShowProfileDialog(true) },
+                        onOpenRules = { viewModel.setShowRules(true) },
+                        onBackHome = viewModel::navigateHome
+                    )
 
                 AppScreen.LOCAL_SETUP -> LocalSetupScreen(
                     playerName = state.playerName,
@@ -217,11 +275,13 @@ fun DamasChinasApp(viewModel: DamasViewModel = viewModel()) {
                     onExitToHome = viewModel::navigateHome,
                     onSurrenderMatch = viewModel::surrenderMatch,
                     onTerminateMatch = viewModel::terminateMatch,
+                    uiTheme = state.uiTheme,
                     boardTheme = state.boardTheme,
                     pieceStyle = state.pieceStyle,
                     animationsEnabled = state.animationsEnabled,
                     animationSpeed = state.animationSpeed,
                     soundEnabled = state.soundEnabled,
+                    onSelectUiTheme = viewModel::selectUiTheme,
                     onSelectBoardTheme = viewModel::selectBoardTheme,
                     onSelectPieceStyle = viewModel::selectPieceStyle,
                     onToggleSound = { viewModel.setSoundEnabled(!state.soundEnabled) },
@@ -243,6 +303,7 @@ fun DamasChinasApp(viewModel: DamasViewModel = viewModel()) {
         ProfileCustomizationDialog(
             playerName = state.playerName,
             selectedAvatar = state.playerAvatar,
+            selectedUiTheme = state.uiTheme,
             selectedBoardTheme = state.boardTheme,
             selectedPieceStyle = state.pieceStyle,
             selectedCpuDifficulty = state.cpuDifficulty,
@@ -251,8 +312,11 @@ fun DamasChinasApp(viewModel: DamasViewModel = viewModel()) {
             soundEnabled = state.soundEnabled,
             soundVolume = state.soundVolume,
             isCloudProfileSynced = state.isCloudProfileSynced,
+            updateCheckInProgress = state.updateCheckInProgress,
+            updateStatusMessage = state.updateStatusMessage,
             onPlayerNameChange = viewModel::updatePlayerName,
             onSelectAvatar = viewModel::selectAvatar,
+            onSelectUiTheme = viewModel::selectUiTheme,
             onSelectBoardTheme = viewModel::selectBoardTheme,
             onSelectPieceStyle = viewModel::selectPieceStyle,
             onSelectCpuDifficulty = viewModel::selectCpuDifficulty,
@@ -261,11 +325,21 @@ fun DamasChinasApp(viewModel: DamasViewModel = viewModel()) {
             onSoundEnabledChange = viewModel::setSoundEnabled,
             onSoundVolumeChange = viewModel::setSoundVolume,
             onPreviewSound = viewModel::playVolumePreviewSound,
+            onCheckForUpdates = { viewModel.checkForAppUpdates(manual = true) },
             onDismiss = { viewModel.setShowProfileDialog(false) }
         )
     }
 
     if (state.showRulesDialog) {
         RulesDialog(onDismiss = { viewModel.setShowRules(false) })
+    }
+
+    state.availableUpdate?.let { updateInfo ->
+        AppUpdateDialog(
+            updateInfo = updateInfo,
+            onDownloadClick = viewModel::downloadAvailableUpdate,
+            onDismiss = viewModel::dismissAvailableUpdate
+        )
+    }
     }
 }

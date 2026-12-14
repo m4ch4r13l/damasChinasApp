@@ -298,16 +298,32 @@ fun ChineseCheckersBoardCanvas(
                 theme = boardTheme
             )
 
-            // 4. Carved hex lattice lines connecting holes
+            // 4. Carved hex lattice lines connecting holes (dashed for Parchment map style, luminous for Cyber PCB)
+            val latticeDash = if (boardTheme.dashedLatticeLines) {
+                PathEffect.dashPathEffect(floatArrayOf(scale * 0.30f, scale * 0.24f))
+            } else {
+                null
+            }
+            val isCyberBoard = boardTheme.patternStyle == BoardPatternStyle.CYBER_PCB
             for ((a, b) in holeNeighborPairs) {
                 val pa = hexToCanvasOffset(a, center, scale, rot)
                 val pb = hexToCanvasOffset(b, center, scale, rot)
+                if (isCyberBoard) {
+                    drawLine(
+                        color = boardTheme.filigreeAccent.copy(alpha = 0.14f),
+                        start = pa,
+                        end = pb,
+                        strokeWidth = (scale * 0.20f).coerceAtLeast(2.2f),
+                        cap = StrokeCap.Round
+                    )
+                }
                 drawLine(
                     color = boardTheme.grooveLine,
                     start = pa,
                     end = pb,
                     strokeWidth = (scale * 0.085f).coerceAtLeast(1.2f),
-                    cap = StrokeCap.Round
+                    cap = StrokeCap.Round,
+                    pathEffect = latticeDash
                 )
             }
 
@@ -609,29 +625,13 @@ private fun DrawScope.drawTurntablePlinth(
         style = Stroke(width = (scale * 0.08f).coerceAtLeast(1f))
     )
 
-    // 6 polished brass decorative studs nestled in the valleys between the 6 star points
-    for (i in 0 until 6) {
-        val valleyAngle = (120.0 + i * 60.0 + rotationDegrees) * (PI / 180.0)
-        val studPos = Offset(
-            x = center.x + (scale * 13.45f * cos(valleyAngle)).toFloat(),
-            y = center.y + (scale * 13.45f * sin(valleyAngle)).toFloat()
-        )
-        val studR = scale * 0.32f
-        drawCircle(
-            color = Color.Black.copy(alpha = 0.45f),
-            radius = studR * 1.15f,
-            center = studPos + Offset(0f, scale * 0.08f)
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(theme.filigreeBright, theme.filigreeAccent, Color(0xFF5A3D17)),
-                center = studPos - Offset(studR * 0.3f, studR * 0.3f),
-                radius = studR * 1.4f
-            ),
-            radius = studR,
-            center = studPos
-        )
-    }
+    // Theme-specific outer rim studs, pearls, stars, sakura branches, or wildflowers
+    drawBoardRimDecorations(
+        center = center,
+        scale = scale,
+        rotationDegrees = rotationDegrees,
+        theme = theme
+    )
 }
 
 private fun DrawScope.drawStarBoardBody(
@@ -679,21 +679,14 @@ private fun DrawScope.drawStarBoardBody(
         )
     )
 
-    // Subtle organic wood/stone grain veins clipped inside the star
+    // Theme-specific procedural surface texture clipped inside the star
     clipPath(innerPath) {
-        val grainStep = (scale * 1.05f).coerceAtLeast(9f)
-        var gy = center.y - scale * 14f
-        var idx = 0
-        while (gy < center.y + scale * 14f) {
-            drawLine(
-                color = if (idx % 2 == 0) theme.grainDark else theme.grainLight,
-                start = Offset(center.x - scale * 14f, gy),
-                end = Offset(center.x + scale * 14f, gy + scale * 1.8f),
-                strokeWidth = grainStep * 0.44f
-            )
-            gy += grainStep
-            idx++
-        }
+        drawBoardSurfaceTexture(
+            center = center,
+            scale = scale,
+            rotationDegrees = rotationDegrees,
+            theme = theme
+        )
     }
 
     // Crisp double metallic filigree inlay framing the star
@@ -755,6 +748,12 @@ private fun DrawScope.drawCenterHexMedallion(
         path = miniStar,
         color = theme.filigreeBright.copy(alpha = 0.26f),
         style = Stroke(width = (scale * 0.07f).coerceAtLeast(0.9f))
+    )
+    drawThemeCenterOrnament(
+        center = center,
+        scale = scale,
+        rotationDegrees = rotationDegrees,
+        theme = theme
     )
 }
 

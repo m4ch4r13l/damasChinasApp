@@ -271,7 +271,9 @@ data class PlayerInfo(
     val corner: StarCorner,
     val isHost: Boolean = false,
     val isBot: Boolean = false,
-    val avatarId: String = ""
+    val avatarId: String = "",
+    val isOnline: Boolean? = null,
+    val isReady: Boolean? = null
 )
 
 data class GameMove(

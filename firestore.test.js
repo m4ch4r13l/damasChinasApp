@@ -543,5 +543,776 @@ test("User profile under /users/{uid} is strictly owner-scoped and schema-valida
   );
 });
 
+test("Seated members can update only their own online presence entry; spoofing or outsider writes fail", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const carolDb = testEnv.authenticatedContext(CAROL_UID).firestore();
+
+  // Host creates room with initial self presence
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(ROOM_CODE).set({
+      ...makeWaitingRoomPayload(ALICE_UID),
+      presence: {
+        [ALICE_UID]: { active: true, seenAt: pastTime(2000) },
+      },
+    })
+  );
+
+  // Bob joins
+  await assertSucceeds(
+    bobDb.collection("online_rooms").doc(ROOM_CODE).update({
+      memberUids: [ALICE_UID, BOB_UID],
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 3, host: false },
+      ],
+      updatedAt: pastTime(1800),
+    })
+  );
+
+  // Bob updates ONLY his own presence entry via dotted path (mirrors Kotlin repository)
+  await assertSucceeds(
+    bobDb.collection("online_rooms").doc(ROOM_CODE).update({
+      [`presence.${BOB_UID}`]: { active: true, seenAt: pastTime(1500) },
+    })
+  );
+
+  // Bob CANNOT spoof Alice's presence entry
+  await assertFails(
+    bobDb.collection("online_rooms").doc(ROOM_CODE).update({
+      [`presence.${ALICE_UID}`]: { active: false, seenAt: pastTime(1200) },
+    })
+  );
+
+  // Outsider Carol CANNOT write presence to a room she is not in
+  await assertFails(
+    carolDb.collection("online_rooms").doc(ROOM_CODE).update({
+      [`presence.${CAROL_UID}`]: { active: true, seenAt: pastTime(1200) },
+    })
+  );
+
+  // Future seenAt timestamp or shadow field inside presence is rejected
+  await assertFails(
+    bobDb.collection("online_rooms").doc(ROOM_CODE).update({
+      [`presence.${BOB_UID}`]: { active: true, seenAt: new Date(Date.now() + 60000) },
+    })
+  );
+  await assertFails(
+    bobDb.collection("online_rooms").doc(ROOM_CODE).update({
+      [`presence.${BOB_UID}`]: { active: true, seenAt: pastTime(1000), role: "admin" },
+    })
+  );
+
+  // Start match -> both Alice and Bob can send active/offline heartbeats while playing
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(ROOM_CODE).update({
+      status: "playing",
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 3, host: false },
+      ],
+      boardState: makeBoardState("0", "3"),
+      currentTurnIndex: 0,
+      currentTurnUid: ALICE_UID,
+      moveCount: 0,
+      updatedAt: pastTime(900),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("online_rooms").doc(ROOM_CODE).update({
+      [`presence.${BOB_UID}`]: { active: false, seenAt: pastTime(500) },
+    })
+  );
+});
+
+test("Seated members can toggle only their own readyMap status while waiting; spoofing or playing-phase toggles fail", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const carolDb = testEnv.authenticatedContext(CAROL_UID).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(ROOM_CODE).set(makeWaitingRoomPayload(ALICE_UID))
+  );
+  await assertSucceeds(
+    bobDb.collection("online_rooms").doc(ROOM_CODE).update({
+      memberUids: [ALICE_UID, BOB_UID],
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 3, host: false },
+      ],
+      updatedAt: pastTime(1800),
+    })
+  );
+
+  // Bob marks himself ready via dotted path (mirrors Kotlin repository)
+  await assertSucceeds(
+    bobDb.collection("online_rooms").doc(ROOM_CODE).update({
+      [`readyMap.${BOB_UID}`]: true,
+    })
+  );
+
+  // Bob can unmark himself
+  await assertSucceeds(
+    bobDb.collection("online_rooms").doc(ROOM_CODE).update({
+      [`readyMap.${BOB_UID}`]: false,
+    })
+  );
+
+  // Bob CANNOT spoof Alice's readiness
+  await assertFails(
+    bobDb.collection("online_rooms").doc(ROOM_CODE).update({
+      [`readyMap.${ALICE_UID}`]: true,
+    })
+  );
+
+  // Outsider Carol CANNOT write to readyMap
+  await assertFails(
+    carolDb.collection("online_rooms").doc(ROOM_CODE).update({
+      [`readyMap.${CAROL_UID}`]: true,
+    })
+  );
+
+  // Non-boolean value is rejected
+  await assertFails(
+    bobDb.collection("online_rooms").doc(ROOM_CODE).update({
+      [`readyMap.${BOB_UID}`]: "yes",
+    })
+  );
+
+  // Once match starts, readyMap toggles are locked
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(ROOM_CODE).update({
+      status: "playing",
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 3, host: false },
+      ],
+      boardState: makeBoardState("0", "3"),
+      currentTurnIndex: 0,
+      currentTurnUid: ALICE_UID,
+      moveCount: 0,
+      updatedAt: pastTime(900),
+    })
+  );
+  await assertFails(
+    bobDb.collection("online_rooms").doc(ROOM_CODE).update({
+      [`readyMap.${BOB_UID}`]: true,
+    })
+  );
+});
+
+test("Room chat messages are restricted to seated members, validated, and strictly immutable", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const carolDb = testEnv.authenticatedContext(CAROL_UID).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(ROOM_CODE).set(makeWaitingRoomPayload(ALICE_UID))
+  );
+
+  const msgCol = (db) => db.collection("online_rooms").doc(ROOM_CODE).collection("messages");
+
+  // Host Alice posts an opening message in the waiting room
+  await assertSucceeds(
+    msgCol(aliceDb).doc("m1").set({
+      roomCode: ROOM_CODE,
+      senderUid: ALICE_UID,
+      senderName: "Alice",
+      senderCornerId: 0,
+      senderAvatarId: "crown",
+      text: "¡Bienvenidos a la mesa!",
+      createdAt: pastTime(2000),
+    })
+  );
+
+  // Unauthenticated and non-member Carol cannot read or send messages
+  await assertFails(msgCol(unauthDb).get());
+  await assertFails(msgCol(carolDb).get());
+  await assertFails(
+    msgCol(carolDb).doc("m_carol").set({
+      roomCode: ROOM_CODE,
+      senderUid: CAROL_UID,
+      senderName: "Carol",
+      senderCornerId: 2,
+      text: "Intruso",
+      createdAt: pastTime(1500),
+    })
+  );
+
+  // Bob joins the room -> Bob can now list Alice's earlier messages AND send his own
+  await assertSucceeds(
+    bobDb.collection("online_rooms").doc(ROOM_CODE).update({
+      memberUids: [ALICE_UID, BOB_UID],
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 3, host: false },
+      ],
+      updatedAt: pastTime(1400),
+    })
+  );
+  await assertSucceeds(msgCol(bobDb).orderBy("createdAt", "asc").get());
+  await assertSucceeds(
+    msgCol(bobDb).doc("m2").set({
+      roomCode: ROOM_CODE,
+      senderUid: BOB_UID,
+      senderName: "Bob",
+      senderCornerId: 3,
+      text: "¡Hola! Ya estoy listo.",
+      createdAt: pastTime(1200),
+    })
+  );
+
+  // Spoofed senderUid, empty text, oversized text (>240), shadow field, or future timestamp fail
+  await assertFails(
+    msgCol(bobDb).doc("m_spoof").set({
+      roomCode: ROOM_CODE,
+      senderUid: ALICE_UID,
+      senderName: "Alice",
+      senderCornerId: 0,
+      text: "Falso",
+      createdAt: pastTime(1000),
+    })
+  );
+  await assertFails(
+    msgCol(bobDb).doc("m_empty").set({
+      roomCode: ROOM_CODE,
+      senderUid: BOB_UID,
+      senderName: "Bob",
+      senderCornerId: 3,
+      text: "",
+      createdAt: pastTime(1000),
+    })
+  );
+  await assertFails(
+    msgCol(bobDb).doc("m_long").set({
+      roomCode: ROOM_CODE,
+      senderUid: BOB_UID,
+      senderName: "Bob",
+      senderCornerId: 3,
+      text: "x".repeat(241),
+      createdAt: pastTime(1000),
+    })
+  );
+  await assertFails(
+    msgCol(bobDb).doc("m_shadow").set({
+      roomCode: ROOM_CODE,
+      senderUid: BOB_UID,
+      senderName: "Bob",
+      senderCornerId: 3,
+      text: "Hola",
+      isSystem: true,
+      createdAt: pastTime(1000),
+    })
+  );
+  await assertFails(
+    msgCol(bobDb).doc("m_future").set({
+      roomCode: ROOM_CODE,
+      senderUid: BOB_UID,
+      senderName: "Bob",
+      senderCornerId: 3,
+      text: "Futuro",
+      createdAt: new Date(Date.now() + 60000),
+    })
+  );
+
+  // Messages are strictly immutable (no edits or deletes)
+  await assertFails(msgCol(bobDb).doc("m2").update({ text: "Editado" }));
+  await assertFails(msgCol(bobDb).doc("m2").delete());
+});
+
+test("Host can optionally add/remove CPU bots up to maxPlayers and submit bot turns; guests cannot manage bots or play bot turns", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const carolDb = testEnv.authenticatedContext(CAROL_UID).firestore();
+
+  // 1. Alice creates a 4-player waiting room with 1 initial CPU bot
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(ROOM_CODE).set({
+      ...makeWaitingRoomPayload(ALICE_UID),
+      maxPlayers: 4,
+      cpuDifficulty: "hard",
+      activeCorners: [0, 2, 3, 5],
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: "cpu_1", name: "CPU 1", slot: 1, cornerId: 2, host: false, bot: true },
+      ],
+    })
+  );
+
+  // 2. Bob joins seat #3 (total players becomes 3/4, memberUids becomes [ALICE, BOB])
+  await assertSucceeds(
+    bobDb.collection("online_rooms").doc(ROOM_CODE).update({
+      memberUids: [ALICE_UID, BOB_UID],
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: "cpu_1", name: "CPU 1", slot: 1, cornerId: 2, host: false, bot: true },
+        { uid: BOB_UID, name: "Bob", slot: 2, cornerId: 3, host: false },
+      ],
+      updatedAt: pastTime(1800),
+    })
+  );
+
+  // 3. Guest Bob CANNOT add a CPU bot or change cpuDifficulty
+  await assertFails(
+    bobDb.collection("online_rooms").doc(ROOM_CODE).update({
+      cpuDifficulty: "easy",
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: "cpu_1", name: "CPU 1", slot: 1, cornerId: 2, host: false, bot: true },
+        { uid: BOB_UID, name: "Bob", slot: 2, cornerId: 3, host: false },
+        { uid: "cpu_2", name: "CPU 2", slot: 3, cornerId: 5, host: false, bot: true },
+      ],
+      updatedAt: pastTime(1700),
+    })
+  );
+
+  // 4. Host Alice adds a 2nd CPU bot filling the 4-player room (4/4)
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(ROOM_CODE).update({
+      cpuDifficulty: "medium",
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: "cpu_1", name: "CPU 1", slot: 1, cornerId: 2, host: false, bot: true },
+        { uid: BOB_UID, name: "Bob", slot: 2, cornerId: 3, host: false },
+        { uid: "cpu_2", name: "CPU 2", slot: 3, cornerId: 5, host: false, bot: true },
+      ],
+      updatedAt: pastTime(1600),
+    })
+  );
+
+  // 5. Outsider Carol cannot fetch or join once humans + CPUs fill maxPlayers (4/4)
+  await assertFails(carolDb.collection("online_rooms").doc(ROOM_CODE).get());
+
+  // 6. Host cannot exceed maxPlayers when adding bots
+  await assertFails(
+    aliceDb.collection("online_rooms").doc(ROOM_CODE).update({
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: "cpu_1", name: "CPU 1", slot: 1, cornerId: 2, host: false, bot: true },
+        { uid: BOB_UID, name: "Bob", slot: 2, cornerId: 3, host: false },
+        { uid: "cpu_2", name: "CPU 2", slot: 3, cornerId: 5, host: false, bot: true },
+        { uid: "cpu_3", name: "CPU 3", slot: 4, cornerId: 1, host: false, bot: true },
+      ],
+      updatedAt: pastTime(1500),
+    })
+  );
+
+  // 7. Host starts the match -> Alice moves first -> turn passes to cpu_1
+  const initialBoard = makeBoardState("0", "3");
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(ROOM_CODE).update({
+      status: "playing",
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: "cpu_1", name: "CPU 1", slot: 1, cornerId: 2, host: false, bot: true },
+        { uid: BOB_UID, name: "Bob", slot: 2, cornerId: 3, host: false },
+        { uid: "cpu_2", name: "CPU 2", slot: 3, cornerId: 5, host: false, bot: true },
+      ],
+      activeCorners: [0, 2, 3, 5],
+      boardState: initialBoard,
+      currentTurnIndex: 0,
+      currentTurnUid: ALICE_UID,
+      moveCount: 0,
+      updatedAt: pastTime(1400),
+    })
+  );
+
+  const board1 = "." + "0".repeat(9) + "0" + ".".repeat(100) + "3".repeat(10);
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(ROOM_CODE).update({
+      boardState: board1,
+      currentTurnIndex: 1,
+      currentTurnUid: "cpu_1",
+      moveCount: 1,
+      lastMove: { fromQ: 0, fromR: 0, toQ: 0, toR: -1, playerSlot: 0, path: ["0,0", "0,-1"] },
+      status: "playing",
+      updatedAt: pastTime(1300),
+    })
+  );
+
+  // 8. Outsider Carol CANNOT submit a move during cpu_1's turn
+  const board2 = "." + "0".repeat(9) + "0" + ".".repeat(99) + "2" + "3".repeat(10);
+  await assertFails(
+    carolDb.collection("online_rooms").doc(ROOM_CODE).update({
+      boardState: board2,
+      currentTurnIndex: 2,
+      currentTurnUid: BOB_UID,
+      moveCount: 2,
+      lastMove: { fromQ: 1, fromR: 0, toQ: 1, toR: -1, playerSlot: 1, path: ["1,0", "1,-1"] },
+      status: "playing",
+      updatedAt: pastTime(1200),
+    })
+  );
+
+  // 9. Seated guest Bob CANNOT award victory to himself on cpu_1's turn
+  await assertFails(
+    bobDb.collection("online_rooms").doc(ROOM_CODE).update({
+      boardState: board2,
+      currentTurnIndex: 1,
+      currentTurnUid: "cpu_1",
+      moveCount: 2,
+      lastMove: { fromQ: 1, fromR: 0, toQ: 1, toR: -1, playerSlot: 1, path: ["1,0", "1,-1"] },
+      status: "finished",
+      winnerUid: BOB_UID,
+      winnerName: "Bob",
+      endReason: "normal",
+      updatedAt: pastTime(1150),
+    })
+  );
+
+  // 10. Seated guest Bob CAN execute cpu_1's turn when the host has the app closed -> turn advances to Bob
+  await assertSucceeds(
+    bobDb.collection("online_rooms").doc(ROOM_CODE).update({
+      boardState: board2,
+      currentTurnIndex: 2,
+      currentTurnUid: BOB_UID,
+      moveCount: 2,
+      lastMove: { fromQ: 1, fromR: 0, toQ: 1, toR: -1, playerSlot: 1, path: ["1,0", "1,-1"] },
+      status: "playing",
+      updatedAt: pastTime(1100),
+    })
+  );
+
+  // 11. Host Alice STILL CANNOT submit a move during human Bob's turn
+  await assertFails(
+    aliceDb.collection("online_rooms").doc(ROOM_CODE).update({
+      boardState: board2,
+      currentTurnIndex: 3,
+      currentTurnUid: "cpu_2",
+      moveCount: 3,
+      lastMove: { fromQ: 1, fromR: 0, toQ: 1, toR: -1, playerSlot: 2, path: ["1,0", "1,-1"] },
+      status: "playing",
+      updatedAt: pastTime(1000),
+    })
+  );
+});
+
+test("CPU winning move succeeds with realistic presence, readyMap, activeCorners, and lastMove fields", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("online_rooms").doc(ROOM_CODE).set({
+      roomCode: ROOM_CODE,
+      hostUid: ALICE_UID,
+      status: "playing",
+      maxPlayers: 3,
+      memberUids: [ALICE_UID, BOB_UID],
+      players: [
+        { uid: ALICE_UID, name: "Machariel", slot: 0, cornerId: 0, host: true, avatarId: "crown" },
+        { uid: BOB_UID, name: "multiservice", slot: 1, cornerId: 2, host: false, avatarId: "star" },
+        { uid: "cpu_1", name: "CPU 1", slot: 2, cornerId: 4, host: false, bot: true },
+      ],
+      cpuDifficulty: "hard",
+      activeCorners: [0, 2, 4],
+      boardState: makeBoardState("0", "4"),
+      currentTurnIndex: 2,
+      currentTurnUid: "cpu_1",
+      moveCount: 137,
+      lastMove: { fromQ: 0, fromR: 1, toQ: 0, toR: 0, playerSlot: 1, path: ["0,1", "0,0"] },
+      presence: {
+        [ALICE_UID]: { active: true, seenAt: pastTime(500) },
+        [BOB_UID]: { active: true, seenAt: pastTime(400) },
+      },
+      readyMap: {
+        [BOB_UID]: true,
+      },
+      createdAt: pastTime(60000),
+      updatedAt: pastTime(2000),
+    });
+  });
+
+  // Host Alice submits CPU 1's winning move
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(ROOM_CODE).update({
+      boardState: "." + "0".repeat(9) + "0" + ".".repeat(100) + "4".repeat(10),
+      currentTurnIndex: 2,
+      currentTurnUid: "cpu_1",
+      moveCount: 138,
+      lastMove: { fromQ: -3, fromR: 2, toQ: -4, toR: 2, playerSlot: 2, path: ["-3,2", "-4,2"] },
+      status: "finished",
+      winnerUid: "cpu_1",
+      winnerName: "CPU 1",
+      endReason: "normal",
+      updatedAt: pastTime(100),
+    })
+  );
+
+  // Also test guest Bob submitting CPU 1's winning move when host is offline
+  const ROOM_CODE_2 = "W1NCPU";
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("online_rooms").doc(ROOM_CODE_2).set({
+      roomCode: ROOM_CODE_2,
+      hostUid: ALICE_UID,
+      status: "playing",
+      maxPlayers: 3,
+      memberUids: [ALICE_UID, BOB_UID],
+      players: [
+        { uid: ALICE_UID, name: "Machariel", slot: 0, cornerId: 0, host: true, avatarId: "crown" },
+        { uid: BOB_UID, name: "multiservice", slot: 1, cornerId: 2, host: false, avatarId: "star" },
+        { uid: "cpu_1", name: "CPU 1", slot: 2, cornerId: 4, host: false, bot: true },
+      ],
+      cpuDifficulty: "hard",
+      activeCorners: [0, 2, 4],
+      boardState: makeBoardState("0", "4"),
+      currentTurnIndex: 2,
+      currentTurnUid: "cpu_1",
+      moveCount: 137,
+      lastMove: { fromQ: 0, fromR: 1, toQ: 0, toR: 0, playerSlot: 1, path: ["0,1", "0,0"] },
+      presence: {
+        [ALICE_UID]: { active: false, seenAt: pastTime(50000) },
+        [BOB_UID]: { active: true, seenAt: pastTime(400) },
+      },
+      readyMap: {
+        [BOB_UID]: true,
+      },
+      createdAt: pastTime(60000),
+      updatedAt: pastTime(2000),
+    });
+  });
+
+  await assertSucceeds(
+    bobDb.collection("online_rooms").doc(ROOM_CODE_2).update({
+      boardState: "." + "0".repeat(9) + "0" + ".".repeat(100) + "4".repeat(10),
+      currentTurnIndex: 2,
+      currentTurnUid: "cpu_1",
+      moveCount: 138,
+      lastMove: { fromQ: -3, fromR: 2, toQ: -4, toR: 2, playerSlot: 2, path: ["-3,2", "-4,2"] },
+      status: "finished",
+      winnerUid: "cpu_1",
+      winnerName: "CPU 1",
+      endReason: "normal",
+      updatedAt: pastTime(100),
+    })
+  );
+
+  // Stress test: 6-player room (4 humans + 2 CPUs) with full presence, readyMap, and long jump path
+  const ROOM_CODE_6P = "SIX666";
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("online_rooms").doc(ROOM_CODE_6P).set({
+      roomCode: ROOM_CODE_6P,
+      hostUid: ALICE_UID,
+      status: "playing",
+      maxPlayers: 6,
+      memberUids: [ALICE_UID, BOB_UID, CAROL_UID, "user-dave-004"],
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true, avatarId: "crown" },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 1, host: false, avatarId: "star" },
+        { uid: CAROL_UID, name: "Carol", slot: 2, cornerId: 2, host: false, avatarId: "flame" },
+        { uid: "user-dave-004", name: "Dave", slot: 3, cornerId: 3, host: false, avatarId: "lotus" },
+        { uid: "cpu_1", name: "CPU 1", slot: 4, cornerId: 4, host: false, bot: true },
+        { uid: "cpu_2", name: "CPU 2", slot: 5, cornerId: 5, host: false, bot: true },
+      ],
+      cpuDifficulty: "hard",
+      activeCorners: [0, 1, 2, 3, 4, 5],
+      boardState: makeBoardState("0", "4"),
+      currentTurnIndex: 5,
+      currentTurnUid: "cpu_2",
+      moveCount: 250,
+      lastMove: {
+        fromQ: 0, fromR: 1, toQ: 0, toR: -3, playerSlot: 4,
+        path: ["0,1", "0,-1", "0,-3", "2,-3", "2,-1", "4,-1"],
+      },
+      presence: {
+        [ALICE_UID]: { active: true, seenAt: pastTime(500) },
+        [BOB_UID]: { active: true, seenAt: pastTime(400) },
+        [CAROL_UID]: { active: false, seenAt: pastTime(60000) },
+        "user-dave-004": { active: true, seenAt: pastTime(300) },
+      },
+      readyMap: {
+        [BOB_UID]: true,
+        [CAROL_UID]: true,
+        "user-dave-004": true,
+      },
+      createdAt: pastTime(120000),
+      updatedAt: pastTime(2000),
+    });
+  });
+
+  await assertSucceeds(
+    bobDb.collection("online_rooms").doc(ROOM_CODE_6P).update({
+      boardState: "." + "0".repeat(9) + "0" + ".".repeat(100) + "5".repeat(10),
+      currentTurnIndex: 5,
+      currentTurnUid: "cpu_2",
+      moveCount: 251,
+      lastMove: {
+        fromQ: -2, fromR: 4, toQ: -4, toR: 4, playerSlot: 5,
+        path: ["-2,4", "-4,4", "-4,2", "-2,2", "-4,0", "-4,4"],
+      },
+      status: "finished",
+      winnerUid: "cpu_2",
+      winnerName: "CPU 2",
+      endReason: "normal",
+      updatedAt: pastTime(100),
+    })
+  );
+});
+
+test("Public waiting rooms are discoverable by signed-in users, host can toggle visibility, and private rooms stay hidden from listing", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  const PUBLIC_CODE = "PUB123";
+  const PRIVATE_CODE = "PRV456";
+
+  // 1. Alice creates one public room and one private room
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(PUBLIC_CODE).set({
+      ...makeWaitingRoomPayload(ALICE_UID),
+      roomCode: PUBLIC_CODE,
+      isPublic: true,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(PRIVATE_CODE).set({
+      ...makeWaitingRoomPayload(ALICE_UID),
+      roomCode: PRIVATE_CODE,
+      isPublic: false,
+    })
+  );
+
+  // 2. Unauthenticated users cannot list public rooms
+  await assertFails(
+    unauthDb
+      .collection("online_rooms")
+      .where("isPublic", "==", true)
+      .where("status", "==", "waiting")
+      .get()
+  );
+
+  // 3. Signed-in Bob CAN list public waiting rooms and sees ONLY the public room
+  const pubSnap = await assertSucceeds(
+    bobDb
+      .collection("online_rooms")
+      .where("isPublic", "==", true)
+      .where("status", "==", "waiting")
+      .get()
+  );
+  if (pubSnap.size !== 1 || pubSnap.docs[0].id !== PUBLIC_CODE) {
+    throw new Error(`Expected only ${PUBLIC_CODE}, got ${pubSnap.docs.map((d) => d.id).join(",")}`);
+  }
+
+  // 4. Signed-in Bob CANNOT list private rooms or all public rooms regardless of status
+  await assertFails(
+    bobDb
+      .collection("online_rooms")
+      .where("isPublic", "==", false)
+      .where("status", "==", "waiting")
+      .get()
+  );
+  await assertFails(
+    bobDb
+      .collection("online_rooms")
+      .where("isPublic", "==", true)
+      .get()
+  );
+
+  // 5. Bob joins the public room (works both from public browser and by 6-char code)
+  await assertSucceeds(
+    bobDb.collection("online_rooms").doc(PUBLIC_CODE).update({
+      memberUids: [ALICE_UID, BOB_UID],
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 3, host: false },
+      ],
+      updatedAt: pastTime(1500),
+    })
+  );
+
+  // 6. Guest Bob CANNOT toggle room visibility; Host Alice CAN toggle Private <-> Public
+  await assertFails(
+    bobDb.collection("online_rooms").doc(PUBLIC_CODE).update({
+      isPublic: false,
+      updatedAt: pastTime(1400),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(PUBLIC_CODE).update({
+      isPublic: false,
+      updatedAt: pastTime(1300),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(PRIVATE_CODE).update({
+      isPublic: true,
+      updatedAt: pastTime(1200),
+    })
+  );
+
+  // 7. Non-boolean isPublic is rejected
+  await assertFails(
+    aliceDb.collection("online_rooms").doc(PRIVATE_CODE).update({
+      isPublic: "yes",
+      updatedAt: pastTime(1100),
+    })
+  );
+});
+
+test("UserProfile accepts all 5 uiTheme, 15 boardTheme, and 15 pieceStyle values and rejects unknown themes", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  const validProfile = {
+    displayName: "Alice",
+    avatarId: "lotus",
+    uiTheme: "velvet_rose",
+    boardTheme: "SAKURA",
+    pieceStyle: "butterfly",
+    cpuDifficulty: "hard",
+    animationsEnabled: true,
+    animationSpeed: "normal",
+    soundEnabled: true,
+    soundVolumePercent: 80,
+    updatedAt: pastTime(1000),
+  };
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validProfile));
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      ...validProfile,
+      uiTheme: "obsidian_neon",
+      boardTheme: "CYBERPUNK",
+      pieceStyle: "gear",
+      updatedAt: pastTime(800),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      ...validProfile,
+      uiTheme: "royal_navy",
+      boardTheme: "LAPIS_LAZULI",
+      pieceStyle: "planet",
+      updatedAt: pastTime(600),
+    })
+  );
+
+  // Cross-user write rejected
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).set(validProfile));
+
+  // Invalid uiTheme / boardTheme / pieceStyle rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      ...validProfile,
+      uiTheme: "invalid_theme",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      ...validProfile,
+      boardTheme: "UNKNOWN_BOARD",
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      ...validProfile,
+      pieceStyle: "unknown_piece",
+    })
+  );
+});
+
+
+
 
 

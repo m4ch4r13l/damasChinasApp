@@ -18,6 +18,10 @@
           "enum": ["waiting", "playing", "finished"],
           "description": "Current lifecycle status of the online room."
         },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether the waiting room is publicly discoverable in the public rooms browser (false = private code-only room)."
+        },
         "maxPlayers": {
           "type": "integer",
           "description": "Maximum number of players allowed in the room (2 to 6)."
@@ -28,7 +32,12 @@
         },
         "players": {
           "type": "array",
-          "description": "Bounded list of player maps ({uid, name, slot, cornerId, host}) participating in the match."
+          "description": "Bounded list of player maps ({uid, name, slot, cornerId, host, avatarId?, bot?}) participating in the match, including optional host-added CPU bots."
+        },
+        "cpuDifficulty": {
+          "type": "string",
+          "enum": ["easy", "medium", "hard"],
+          "description": "Optional AI difficulty level used for host-added CPU bots in this online room."
         },
         "activeCorners": {
           "type": "array",
@@ -75,6 +84,14 @@
           "type": "string",
           "description": "Optional display name of the player who resigned or terminated the match."
         },
+        "presence": {
+          "type": "object",
+          "description": "Optional per-member online presence map keyed by Firebase Auth UID ({active: boolean, seenAt: timestamp})."
+        },
+        "readyMap": {
+          "type": "object",
+          "description": "Optional per-member waiting-room readiness map keyed by Firebase Auth UID (boolean)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -115,14 +132,28 @@
           "enum": ["crown", "star", "flame", "diamond", "bolt", "shield", "moon", "lotus", "compass", "paw"],
           "description": "Selected player emblem avatar ID."
         },
+        "uiTheme": {
+          "type": "string",
+          "enum": ["classic_gold", "royal_navy", "forest_emerald", "velvet_rose", "obsidian_neon"],
+          "description": "Saved app UI color palette theme."
+        },
         "boardTheme": {
           "type": "string",
-          "enum": ["IMPERIAL_WALNUT", "OBSIDIAN_JADE", "ROYAL_MARBLE"],
+          "enum": [
+            "IMPERIAL_WALNUT", "OBSIDIAN_JADE", "ROYAL_MARBLE",
+            "IMPERIAL_JADE", "LAPIS_LAZULI", "TERRACOTTA", "AMBER",
+            "CYBERPUNK", "GALAXY", "PARCHMENT", "GLACIER",
+            "ROSE_QUARTZ", "SAKURA", "LAVENDER", "ENCHANTED_GARDEN"
+          ],
           "description": "Saved board material theme."
         },
         "pieceStyle": {
           "type": "string",
-          "enum": ["cat_eye", "faceted_gem", "royal_pawn", "cosmic_orb"],
+          "enum": [
+            "cat_eye", "faceted_gem", "royal_pawn", "cosmic_orb",
+            "pearl", "medallion", "rune", "pyramid", "planet", "dewdrop", "gear",
+            "flower", "heart", "butterfly", "bow"
+          ],
           "description": "Saved playing piece visual style."
         },
         "cpuDifficulty": {
@@ -161,6 +192,50 @@
         "cpuDifficulty",
         "updatedAt"
       ]
+    },
+    "RoomChatMessage": {
+      "title": "RoomChatMessage",
+      "description": "Immutable real-time chat message posted by a seated member of an online Chinese Checkers room.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "description": "6-character uppercase room code matching the parent room document ID."
+        },
+        "senderUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player who sent the message."
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Display name of the sender (1 to 18 characters)."
+        },
+        "senderCornerId": {
+          "type": "integer",
+          "description": "StarCorner ID (0 to 5) representing the sender's marble color."
+        },
+        "senderAvatarId": {
+          "type": "string",
+          "description": "Optional avatar ID of the sender."
+        },
+        "text": {
+          "type": "string",
+          "description": "Trimmed non-empty chat message content (1 to 240 characters)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the chat message was posted."
+        }
+      },
+      "required": [
+        "roomCode",
+        "senderUid",
+        "senderName",
+        "senderCornerId",
+        "text",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -169,6 +244,12 @@
         "$ref": "#/entities/OnlineRoom"
       },
       "description": "Real-time online Chinese Checkers rooms keyed by 6-character uppercase room code."
+    },
+    "/online_rooms/{roomCode}/messages/{messageId}": {
+      "schema": {
+        "$ref": "#/entities/RoomChatMessage"
+      },
+      "description": "Real-time match and waiting-room chat messages accessible only to seated members of the parent room."
     },
     "/users/{userId}": {
       "schema": {

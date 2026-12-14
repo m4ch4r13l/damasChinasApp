@@ -36,19 +36,58 @@ enum class AnimationSpeed(
     }
 }
 
+enum class AppUiTheme(
+    val wireValue: String,
+    val labelEs: String,
+    val subtitleEs: String
+) {
+    CLASSIC_GOLD("classic_gold", "Café Dorado", "Clásico · Espresso y oro cálido"),
+    ROYAL_NAVY("royal_navy", "Medianoche Azul", "Royal Navy · Hielo y plata"),
+    FOREST_EMERALD("forest_emerald", "Esmeralda Nocturno", "Forest · Bosque y menta"),
+    VELVET_ROSE("velvet_rose", "Rosa Terciopelo", "Velvet Rose · Ciruela y oro rosa"),
+    OBSIDIAN_NEON("obsidian_neon", "Obsidiana Neón", "Cyber Dark · Violeta y cian");
+
+    companion object {
+        fun fromWire(raw: String?): AppUiTheme =
+            entries.firstOrNull { it.wireValue == raw || it.name == raw } ?: CLASSIC_GOLD
+    }
+}
+
+enum class PieceStyleCategory(val labelEs: String) {
+    CLASSICS_FANTASY("Clásicos y Fantasía"),
+    GIRLY_FLORAL("Girly y Floral")
+}
+
 enum class PieceStyle(
     val wireValue: String,
     val labelEs: String,
-    val descriptionEs: String
+    val descriptionEs: String,
+    val category: PieceStyleCategory
 ) {
-    CAT_EYE("cat_eye", "Canicas", "Vidrio con reflejo ojo de gato"),
-    FACETED_GEM("faceted_gem", "Gemas", "Cristal hexagonal tallado"),
-    ROYAL_PAWN("royal_pawn", "Coronas", "Fichas con aro y estrella dorada"),
-    COSMIC_ORB("cosmic_orb", "Neón", "Núcleo oscuro con halo luminoso");
+    CAT_EYE("cat_eye", "Canicas", "Vidrio con reflejo ojo de gato", PieceStyleCategory.CLASSICS_FANTASY),
+    FACETED_GEM("faceted_gem", "Gemas", "Cristal hexagonal tallado", PieceStyleCategory.CLASSICS_FANTASY),
+    ROYAL_PAWN("royal_pawn", "Coronas", "Fichas con aro y estrella dorada", PieceStyleCategory.CLASSICS_FANTASY),
+    COSMIC_ORB("cosmic_orb", "Neón", "Núcleo oscuro con halo luminoso", PieceStyleCategory.CLASSICS_FANTASY),
+
+    PEARL("pearl", "Perlas", "Brillo satinado con reflejo nacarado", PieceStyleCategory.CLASSICS_FANTASY),
+    MEDALLION("medallion", "Medallones", "Disco metálico con símbolo grabado", PieceStyleCategory.CLASSICS_FANTASY),
+    RUNE("rune", "Runas", "Piedra mística con glifo luminoso", PieceStyleCategory.CLASSICS_FANTASY),
+    PYRAMID("pyramid", "Pirámides", "Cristal tallado de cuatro caras", PieceStyleCategory.CLASSICS_FANTASY),
+    PLANET("planet", "Planetas", "Orbe cósmico con anillo orbital", PieceStyleCategory.CLASSICS_FANTASY),
+    DEWDROP("dewdrop", "Gotas", "Rocío translúcido con brillo puro", PieceStyleCategory.CLASSICS_FANTASY),
+    GEAR("gear", "Engranajes", "Pieza mecánica con núcleo metálico", PieceStyleCategory.CLASSICS_FANTASY),
+
+    FLOWER("flower", "Flores", "Flor de cinco pétalos con centro dorado", PieceStyleCategory.GIRLY_FLORAL),
+    HEART("heart", "Corazones", "Cristal dulce con brillo especular", PieceStyleCategory.GIRLY_FLORAL),
+    BUTTERFLY("butterfly", "Mariposas", "Alas extendidas con borde luminoso", PieceStyleCategory.GIRLY_FLORAL),
+    BOW("bow", "Moños", "Lazo coquette con nudo brillante", PieceStyleCategory.GIRLY_FLORAL);
 
     companion object {
         fun fromWire(raw: String?): PieceStyle =
             entries.firstOrNull { it.wireValue == raw || it.name == raw } ?: CAT_EYE
+
+        fun byCategory(category: PieceStyleCategory): List<PieceStyle> =
+            entries.filter { it.category == category }
     }
 }
 
@@ -76,6 +115,7 @@ enum class PlayerAvatar(
 data class UserPreferences(
     val playerName: String = "",
     val avatarId: String = PlayerAvatar.CROWN.id,
+    val uiThemeName: String = AppUiTheme.CLASSIC_GOLD.wireValue,
     val boardThemeName: String = "IMPERIAL_WALNUT",
     val pieceStyleName: String = PieceStyle.CAT_EYE.wireValue,
     val cpuDifficultyName: String = CpuDifficulty.MEDIUM.wireValue,
@@ -86,6 +126,9 @@ data class UserPreferences(
 ) {
     val avatar: PlayerAvatar
         get() = PlayerAvatar.fromId(avatarId)
+
+    val uiTheme: AppUiTheme
+        get() = AppUiTheme.fromWire(uiThemeName)
 
     val pieceStyle: PieceStyle
         get() = PieceStyle.fromWire(pieceStyleName)

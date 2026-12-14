@@ -57,14 +57,15 @@ fun DrawScope.drawStyledPiece(
         )
     }
 
-    // Grounded soft shadow + subtle colored caustic light bounce
+    // Grounded soft shadow + subtle colored caustic light bounce (softer for translucent Dewdrop)
+    val shadowAlpha = if (style == PieceStyle.DEWDROP) 0.24f else 0.50f
     drawCircle(
-        color = Color.Black.copy(alpha = 0.50f),
-        radius = radius * 1.04f,
+        color = Color.Black.copy(alpha = shadowAlpha),
+        radius = radius * 1.02f,
         center = shadowCenter
     )
     drawCircle(
-        color = palette.primary.copy(alpha = 0.22f),
+        color = palette.primary.copy(alpha = if (style == PieceStyle.DEWDROP) 0.16f else 0.22f),
         radius = radius * 0.85f,
         center = shadowCenter + Offset(radius * 0.10f, radius * 0.12f)
     )
@@ -74,6 +75,17 @@ fun DrawScope.drawStyledPiece(
         PieceStyle.FACETED_GEM -> drawFacetedGemBody(center, radius, palette, filigreeBright)
         PieceStyle.ROYAL_PAWN -> drawRoyalPawnBody(center, radius, palette, filigreeBright)
         PieceStyle.COSMIC_ORB -> drawCosmicOrbBody(center, radius, palette)
+        PieceStyle.PEARL -> drawPearlBody(center, radius, palette)
+        PieceStyle.MEDALLION -> drawMedallionBody(center, radius, palette, filigreeBright)
+        PieceStyle.RUNE -> drawRuneBody(center, radius, palette)
+        PieceStyle.PYRAMID -> drawPyramidBody(center, radius, palette)
+        PieceStyle.PLANET -> drawPlanetBody(center, radius, palette)
+        PieceStyle.DEWDROP -> drawDewdropBody(center, radius, palette)
+        PieceStyle.GEAR -> drawGearBody(center, radius, palette)
+        PieceStyle.FLOWER -> drawFlowerBody(center, radius, palette)
+        PieceStyle.HEART -> drawHeartBody(center, radius, palette)
+        PieceStyle.BUTTERFLY -> drawButterflyBody(center, radius, palette)
+        PieceStyle.BOW -> drawBowBody(center, radius, palette)
     }
 }
 

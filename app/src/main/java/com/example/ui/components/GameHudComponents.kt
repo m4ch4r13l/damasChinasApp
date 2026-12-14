@@ -37,6 +37,8 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Chat
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Groups
@@ -74,9 +76,7 @@ import com.example.game.PieceStyle
 import com.example.game.PlayerAvatar
 import com.example.game.PlayerInfo
 import com.example.game.StarCorner
-import com.example.ui.theme.BrassGold
-import com.example.ui.theme.BrassGoldBright
-import com.example.ui.theme.EspressoDark
+import com.example.ui.theme.DamasTheme
 import com.example.viewmodel.SessionMode
 
 @Composable
@@ -93,8 +93,12 @@ fun GameTopActionBar(
     onUndoClick: () -> Unit,
     onEndMatchClick: () -> Unit,
     onRulesClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showChatAction: Boolean = false,
+    unreadChatCount: Int = 0,
+    onChatClick: () -> Unit = {}
 ) {
+    val ui = DamasTheme.palette
     val (modeLabel, modeIcon) = when (sessionMode) {
         SessionMode.LOCAL -> "Mesa Local" to Icons.Rounded.Groups
         SessionMode.ONLINE_CLOUD -> (if (!roomCodeBadge.isNullOrBlank()) "Online · $roomCodeBadge" else "Online") to Icons.Rounded.Public
@@ -116,15 +120,15 @@ fun GameTopActionBar(
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                 contentDescription = stringResource(R.string.cd_back),
-                tint = MaterialTheme.colorScheme.onBackground,
+                tint = ui.textPrimary,
                 modifier = Modifier.size(20.dp)
             )
         }
 
         Surface(
             shape = CircleShape,
-            color = Color(0xFF221712).copy(alpha = 0.88f),
-            border = BorderStroke(1.dp, boardTheme.filigreeAccent.copy(alpha = 0.36f))
+            color = ui.bgCardBottom.copy(alpha = 0.90f),
+            border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.36f))
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
@@ -134,13 +138,13 @@ fun GameTopActionBar(
                 Icon(
                     imageVector = modeIcon,
                     contentDescription = null,
-                    tint = boardTheme.filigreeBright,
+                    tint = ui.accentBright,
                     modifier = Modifier.size(15.dp)
                 )
                 Text(
                     text = modeLabel,
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = ui.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -158,8 +162,8 @@ fun GameTopActionBar(
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.Undo,
                     contentDescription = stringResource(R.string.cd_undo),
-                    tint = if (canUndo) MaterialTheme.colorScheme.onBackground
-                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                    tint = if (canUndo) ui.textPrimary
+                    else ui.textSecondary.copy(alpha = 0.35f),
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -168,14 +172,14 @@ fun GameTopActionBar(
         HudCircleAction(
             onClick = onToggleThemePicker,
             highlighted = isThemePickerOpen,
-            accentColor = boardTheme.filigreeBright,
+            accentColor = ui.accentBright,
             tag = "game_theme_button"
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Rounded.Palette,
                     contentDescription = stringResource(R.string.cd_board_style),
-                    tint = if (isThemePickerOpen) boardTheme.filigreeBright else MaterialTheme.colorScheme.onBackground,
+                    tint = if (isThemePickerOpen) ui.accentBright else ui.textPrimary,
                     modifier = Modifier.size(20.dp)
                 )
                 Box(
@@ -184,21 +188,59 @@ fun GameTopActionBar(
                         .size(8.dp)
                         .clip(CircleShape)
                         .background(boardTheme.previewSwatch)
-                        .border(1.dp, boardTheme.filigreeBright, CircleShape)
+                        .border(1.dp, ui.accentBright, CircleShape)
                 )
+            }
+        }
+
+        if (showChatAction) {
+            HudCircleAction(
+                onClick = onChatClick,
+                highlighted = unreadChatCount > 0,
+                accentColor = ui.statusSuccess,
+                tag = "game_chat_button"
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (unreadChatCount > 0) Icons.Rounded.Chat else Icons.Rounded.ChatBubbleOutline,
+                        contentDescription = stringResource(R.string.cd_room_chat),
+                        tint = if (unreadChatCount > 0) ui.statusSuccess else ui.textPrimary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    if (unreadChatCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(15.dp)
+                                .clip(CircleShape)
+                                .background(ui.statusSuccess)
+                                .border(1.dp, ui.bgCardDeep, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (unreadChatCount > 9) "9+" else "$unreadChatCount",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = ui.onAccent
+                            )
+                        }
+                    }
+                }
             }
         }
 
         if (showEndMatchAction) {
             HudCircleAction(
                 onClick = onEndMatchClick,
-                accentColor = MaterialTheme.colorScheme.error,
+                accentColor = ui.statusError,
                 tag = "game_end_match_button"
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Flag,
                     contentDescription = stringResource(R.string.cd_end_match),
-                    tint = Color(0xFFFF8A80),
+                    tint = ui.statusError,
                     modifier = Modifier.size(19.dp)
                 )
             }
@@ -223,7 +265,7 @@ fun GameTopActionBar(
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
                 contentDescription = stringResource(R.string.cd_rules),
-                tint = boardTheme.filigreeBright,
+                tint = ui.accentBright,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -238,12 +280,12 @@ fun BoardThemePickerBar(
     animationsEnabled: Boolean,
     animationSpeed: AnimationSpeed,
     soundEnabled: Boolean,
-    onSelectTheme: (BoardVisualTheme) -> Unit,
-    onSelectPieceStyle: (PieceStyle) -> Unit,
+    onOpenAppearanceModal: () -> Unit,
     onToggleSound: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val ui = DamasTheme.palette
     AnimatedVisibility(
         visible = visible,
         enter = expandVertically(animationSpec = tween(220)) + fadeIn(animationSpec = tween(180)),
@@ -252,8 +294,8 @@ fun BoardThemePickerBar(
     ) {
         Surface(
             shape = RoundedCornerShape(18.dp),
-            color = Color(0xFF1D1410).copy(alpha = 0.96f),
-            border = BorderStroke(1.dp, selectedTheme.filigreeAccent.copy(alpha = 0.45f)),
+            color = ui.bgCardBottom.copy(alpha = 0.96f),
+            border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.44f)),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 6.dp)
@@ -261,112 +303,62 @@ fun BoardThemePickerBar(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 9.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Row 1: Board Material
+                // Single compact elegant Appearance launcher button
+                val appearanceShape = RoundedCornerShape(13.dp)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(appearanceShape)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    ui.accent.copy(alpha = 0.16f),
+                                    ui.bgCardElevated.copy(alpha = 0.92f)
+                                )
+                            )
+                        )
+                        .border(1.1.dp, ui.accentBright.copy(alpha = 0.55f), appearanceShape)
+                        .clickable(onClick = onOpenAppearanceModal)
+                        .padding(horizontal = 10.dp, vertical = 9.dp)
+                        .testTag("game_open_appearance_modal_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    BoardVisualTheme.entries.forEach { theme ->
-                        val isSelected = theme == selectedTheme
-                        val pillShape = RoundedCornerShape(12.dp)
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(pillShape)
-                                .background(
-                                    if (isSelected) Brush.horizontalGradient(
-                                        listOf(
-                                            theme.filigreeAccent.copy(alpha = 0.24f),
-                                            theme.plinthMid.copy(alpha = 0.85f)
-                                        )
-                                    ) else Brush.horizontalGradient(
-                                        listOf(Color(0xFF281C16), Color(0xFF201611))
-                                    )
-                                )
-                                .border(
-                                    width = if (isSelected) 1.3.dp else 1.dp,
-                                    color = if (isSelected) theme.filigreeBright else Color.White.copy(alpha = 0.10f),
-                                    shape = pillShape
-                                )
-                                .clickable { onSelectTheme(theme) }
-                                .padding(horizontal = 7.dp, vertical = 7.dp)
-                                .testTag("board_theme_${theme.name.lowercase()}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(14.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.radialGradient(
-                                            listOf(theme.surfaceLight, theme.previewSwatch, theme.plinthBottom)
-                                        )
-                                    )
-                                    .border(1.1.dp, theme.filigreeBright, CircleShape)
-                            )
-                            Text(
-                                text = theme.labelEs,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) theme.filigreeBright else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                    BoardThemeSwatchPreview(
+                        theme = selectedTheme,
+                        size = 24.dp
+                    )
+                    PieceStylePreview(
+                        style = selectedPieceStyle,
+                        corner = StarCorner.BOTTOM,
+                        size = 20.dp
+                    )
+                    Text(
+                        text = "Apariencia: ${selectedTheme.labelEs} · ${selectedPieceStyle.labelEs}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = ui.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = ui.accent,
+                        border = BorderStroke(1.dp, ui.accentBright)
+                    ) {
+                        Text(
+                            text = "Cambiar",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = ui.onAccent,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
                     }
                 }
 
-                // Row 2: Piece Style
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    PieceStyle.entries.forEach { style ->
-                        val isSelected = style == selectedPieceStyle
-                        val pillShape = RoundedCornerShape(11.dp)
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(pillShape)
-                                .background(
-                                    if (isSelected) selectedTheme.filigreeAccent.copy(alpha = 0.22f)
-                                    else Color(0xFF241914)
-                                )
-                                .border(
-                                    width = if (isSelected) 1.2.dp else 1.dp,
-                                    color = if (isSelected) selectedTheme.filigreeBright else Color.White.copy(alpha = 0.08f),
-                                    shape = pillShape
-                                )
-                                .clickable { onSelectPieceStyle(style) }
-                                .padding(horizontal = 4.dp, vertical = 6.dp)
-                                .testTag("piece_style_${style.wireValue}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
-                        ) {
-                            PieceStylePreview(
-                                style = style,
-                                corner = StarCorner.BOTTOM,
-                                size = 16.dp
-                            )
-                            Text(
-                                text = style.labelEs,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) selectedTheme.filigreeBright else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                // Row 3: Quick Sound Toggle + Animation/Audio Game Settings shortcut
+                // Compact utility row: Sound toggle + Full Settings shortcut
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -377,17 +369,17 @@ fun BoardThemePickerBar(
                         modifier = Modifier
                             .clip(soundPillShape)
                             .background(
-                                if (soundEnabled) selectedTheme.filigreeAccent.copy(alpha = 0.18f)
-                                else Color(0xFF241914)
+                                if (soundEnabled) ui.accent.copy(alpha = 0.18f)
+                                else ui.bgCardDeep
                             )
                             .border(
                                 width = 1.dp,
-                                color = if (soundEnabled) selectedTheme.filigreeBright.copy(alpha = 0.7f)
-                                else Color.White.copy(alpha = 0.10f),
+                                color = if (soundEnabled) ui.accentBright.copy(alpha = 0.65f)
+                                else ui.borderSubtle,
                                 shape = soundPillShape
                             )
                             .clickable(onClick = onToggleSound)
-                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                            .padding(horizontal = 11.dp, vertical = 7.dp)
                             .testTag("game_quick_sound_toggle"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -395,13 +387,13 @@ fun BoardThemePickerBar(
                         Icon(
                             imageVector = if (soundEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
                             contentDescription = if (soundEnabled) "Silenciar sonidos" else "Activar sonidos",
-                            tint = if (soundEnabled) selectedTheme.filigreeBright else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (soundEnabled) ui.accentBright else ui.textSecondary,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = if (soundEnabled) "Sonido" else "Silencio",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (soundEnabled) selectedTheme.filigreeBright else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (soundEnabled) ui.accentBright else ui.textSecondary
                         )
                     }
 
@@ -409,8 +401,8 @@ fun BoardThemePickerBar(
                         modifier = Modifier
                             .weight(1f)
                             .clip(soundPillShape)
-                            .background(Color(0xFF281C16))
-                            .border(1.dp, selectedTheme.filigreeAccent.copy(alpha = 0.35f), soundPillShape)
+                            .background(ui.bgCardDeep)
+                            .border(1.dp, ui.accent.copy(alpha = 0.30f), soundPillShape)
                             .clickable(onClick = onOpenSettings)
                             .padding(horizontal = 10.dp, vertical = 7.dp)
                             .testTag("game_open_settings_button"),
@@ -420,14 +412,14 @@ fun BoardThemePickerBar(
                         Icon(
                             imageVector = Icons.Rounded.Tune,
                             contentDescription = null,
-                            tint = selectedTheme.filigreeBright,
+                            tint = ui.accentBright,
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
                             text = if (animationsEnabled) "Ajustes · Anim. ${animationSpeed.labelEs}"
                             else "Ajustes · Sin animación",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = ui.textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -444,15 +436,16 @@ private fun HudCircleAction(
     tag: String,
     enabled: Boolean = true,
     highlighted: Boolean = false,
-    accentColor: Color = BrassGoldBright,
+    accentColor: Color = DamasTheme.palette.accentBright,
     content: @Composable () -> Unit
 ) {
+    val ui = DamasTheme.palette
     Surface(
         shape = CircleShape,
-        color = if (highlighted) accentColor.copy(alpha = 0.18f) else Color(0xFF221712).copy(alpha = 0.88f),
+        color = if (highlighted) accentColor.copy(alpha = 0.18f) else ui.bgCardBottom.copy(alpha = 0.90f),
         border = BorderStroke(
             width = if (highlighted) 1.4.dp else 1.dp,
-            color = if (highlighted) accentColor else BrassGold.copy(alpha = if (enabled) 0.28f else 0.10f)
+            color = if (highlighted) accentColor else ui.accent.copy(alpha = if (enabled) 0.28f else 0.10f)
         ),
         modifier = Modifier.size(44.dp)
     ) {
@@ -558,10 +551,11 @@ private fun PlayerProgressCard(
     pipScale: Float,
     modifier: Modifier = Modifier
 ) {
+    val ui = DamasTheme.palette
     val palette = player.corner.marblePalette()
     val accent = palette.primary
     val borderColor by animateColorAsState(
-        targetValue = if (isTurn) boardTheme.filigreeBright else BrassGold.copy(alpha = 0.18f),
+        targetValue = if (isTurn) ui.accentBright else ui.accent.copy(alpha = 0.20f),
         animationSpec = tween(320),
         label = "player_card_border"
     )
@@ -585,12 +579,12 @@ private fun PlayerProgressCard(
                 if (isTurn) Brush.verticalGradient(
                     listOf(
                         accent.copy(alpha = 0.30f),
-                        Color(0xFF231711).copy(alpha = 0.94f)
+                        ui.bgCardBottom.copy(alpha = 0.94f)
                     )
                 ) else Brush.verticalGradient(
                     listOf(
-                        Color(0xFF211611).copy(alpha = 0.86f),
-                        Color(0xFF170F0B).copy(alpha = 0.90f)
+                        ui.bgCardTop.copy(alpha = 0.72f),
+                        ui.bgCardDeep.copy(alpha = 0.92f)
                     )
                 )
             )
@@ -603,30 +597,48 @@ private fun PlayerProgressCard(
             .testTag("player_progress_card_${player.slot}"),
         verticalArrangement = Arrangement.spacedBy(if (compactTier == 0) 6.dp else 4.dp)
     ) {
+        val presenceColor = when (player.isOnline) {
+            true -> ui.statusSuccess
+            false -> ui.textSecondary.copy(alpha = 0.65f)
+            null -> null
+        }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (compactTier == 2) 4.dp else 6.dp)
         ) {
-            if (player.avatarId.isNotBlank() && !player.isBot) {
-                PlayerAvatarBadge(
-                    avatar = PlayerAvatar.fromId(player.avatarId),
-                    size = when (compactTier) {
-                        0 -> 20.dp
-                        1 -> 18.dp
-                        else -> 16.dp
-                    },
-                    ringColor = accent
-                )
-            } else {
-                PieceStylePreview(
-                    style = pieceStyle,
-                    corner = player.corner,
-                    size = when (compactTier) {
-                        0 -> 18.dp
-                        1 -> 16.dp
-                        else -> 14.dp
-                    }
-                )
+            Box {
+                if (player.avatarId.isNotBlank() && !player.isBot) {
+                    PlayerAvatarBadge(
+                        avatar = PlayerAvatar.fromId(player.avatarId),
+                        size = when (compactTier) {
+                            0 -> 20.dp
+                            1 -> 18.dp
+                            else -> 16.dp
+                        },
+                        ringColor = accent
+                    )
+                } else {
+                    PieceStylePreview(
+                        style = pieceStyle,
+                        corner = player.corner,
+                        size = when (compactTier) {
+                            0 -> 18.dp
+                            1 -> 16.dp
+                            else -> 14.dp
+                        }
+                    )
+                }
+                if (presenceColor != null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .size(if (compactTier == 2) 6.5.dp else 7.5.dp)
+                            .clip(CircleShape)
+                            .background(presenceColor)
+                            .border(1.2.dp, ui.bgCardDeep, CircleShape)
+                            .testTag("player_presence_dot_${player.slot}")
+                    )
+                }
             }
             Text(
                 text = if (isMe) "${player.name} (Tú)" else player.name,
@@ -636,18 +648,27 @@ private fun PlayerProgressCard(
                     else -> MaterialTheme.typography.labelSmall
                 },
                 fontWeight = if (isTurn) FontWeight.Bold else FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = ui.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+            if (compactTier == 0 && player.isOnline != null) {
+                Text(
+                    text = if (player.isOnline) "En línea" else "Offline",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (player.isOnline) ui.statusSuccess else ui.textSecondary,
+                    maxLines = 1
+                )
+            }
             if (isTurn) {
                 Box(
                     modifier = Modifier
                         .size(if (compactTier == 2) 6.dp else 7.dp)
                         .scale(pipScale)
                         .clip(CircleShape)
-                        .background(boardTheme.filigreeBright)
+                        .background(ui.accentBright)
                 )
             }
         }
@@ -702,7 +723,7 @@ private fun PlayerProgressCard(
                     fontSize = if (compactTier == 2) 10.sp else 11.sp
                 ),
                 fontWeight = if (isTurn) FontWeight.Bold else FontWeight.Medium,
-                color = if (isTurn) boardTheme.filigreeBright else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (isTurn) ui.accentBright else ui.textSecondary
             )
         }
     }
@@ -751,12 +772,15 @@ fun TurnStatusDock(
         isPreviewing && validCount > 0 -> "Vista previa: $validCount movimiento(s) · Espera tu turno"
         isPreviewing -> "Vista previa: canica bloqueada por ahora"
         active.isBot -> "Calculando jugada · Toca tus fichas para ver movimientos"
+        !isMyTurn && active.isOnline == true -> "En línea ahora · Toca tus fichas para ver movimientos"
+        !isMyTurn && active.isOnline == false -> "Sin conexión por ahora · Toca tus fichas para ver movimientos"
         !isMyTurn -> "Puedes tocar tus fichas para ver tus movimientos"
         hasChainJump -> "$validCount destino(s) · Toca el halo dorado para encadenar saltos"
         selectedHole != null && validCount > 0 -> "$validCount destino(s) disponibles en el tablero"
         selectedHole != null -> "Canica bloqueada, elige otra"
         else -> "Toca tus fichas ${active.corner.labelEs.lowercase()} para avanzar o saltar"
     }
+    val ui = DamasTheme.palette
     val shape = RoundedCornerShape(20.dp)
 
     Row(
@@ -767,15 +791,15 @@ fun TurnStatusDock(
                 Brush.horizontalGradient(
                     listOf(
                         accent.copy(alpha = if (isMyTurn || isFinished) 0.24f else 0.14f),
-                        Color(0xFF211610).copy(alpha = 0.94f),
-                        Color(0xFF170F0B).copy(alpha = 0.96f)
+                        ui.bgCardBottom.copy(alpha = 0.94f),
+                        ui.bgCardDeep.copy(alpha = 0.96f)
                     )
                 )
             )
             .border(
                 width = if (isMyTurn || isFinished) 1.4.dp else 1.dp,
-                color = if (isMyTurn || isFinished) boardTheme.filigreeBright.copy(alpha = 0.72f)
-                else boardTheme.filigreeAccent.copy(alpha = 0.22f),
+                color = if (isMyTurn || isFinished) ui.accentBright.copy(alpha = 0.72f)
+                else ui.accent.copy(alpha = 0.24f),
                 shape = shape
             )
             .padding(horizontal = 13.dp, vertical = 10.dp),
@@ -845,6 +869,32 @@ fun TurnStatusDock(
                             )
                         }
                     }
+                } else if (!isFinished && !isMyTurn && active.isOnline != null) {
+                    val onlineColor = if (active.isOnline) ui.statusSuccess else ui.textSecondary
+                    Surface(
+                        shape = CircleShape,
+                        color = onlineColor.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, onlineColor.copy(alpha = 0.55f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(onlineColor)
+                            )
+                            Text(
+                                text = if (active.isOnline) "En línea" else "Offline",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = onlineColor
+                            )
+                        }
+                    }
                 } else if (hasChainJump) {
                     Surface(
                         shape = CircleShape,
@@ -875,7 +925,7 @@ fun TurnStatusDock(
             Text(
                 text = subline,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = ui.textSecondary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -884,7 +934,7 @@ fun TurnStatusDock(
         if (isFinished && onShowResult != null) {
             Surface(
                 shape = CircleShape,
-                color = BrassGold,
+                color = ui.accent,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .clip(CircleShape)
@@ -899,28 +949,28 @@ fun TurnStatusDock(
                     Icon(
                         imageVector = Icons.Rounded.EmojiEvents,
                         contentDescription = null,
-                        tint = EspressoDark,
+                        tint = ui.onAccent,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = "Resultado",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = EspressoDark
+                        color = ui.onAccent
                     )
                 }
             }
         } else {
             Surface(
                 shape = CircleShape,
-                color = boardTheme.filigreeAccent.copy(alpha = 0.16f),
-                border = BorderStroke(1.dp, boardTheme.filigreeAccent.copy(alpha = 0.38f))
+                color = ui.accent.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.38f))
             ) {
                 Text(
                     text = "#${game.moveCount}",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = boardTheme.filigreeBright,
+                    color = ui.accentBright,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                 )
             }

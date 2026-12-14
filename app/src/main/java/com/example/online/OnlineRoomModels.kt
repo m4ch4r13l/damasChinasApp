@@ -2,6 +2,7 @@ package com.example.online
 
 import androidx.annotation.Keep
 import com.example.game.ChineseCheckersEngine
+import com.example.game.CpuDifficulty
 import com.example.game.GameMove
 import com.example.game.GameState
 import com.example.game.HexCoord
@@ -10,6 +11,7 @@ import com.example.game.StarCorner
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
 
 enum class OnlineRoomStatus(val wireValue: String) {
@@ -23,6 +25,27 @@ enum class OnlineRoomStatus(val wireValue: String) {
     }
 }
 
+data class OnlinePresenceEntry(
+    val active: Boolean = false,
+    val seenAtMillis: Long = 0L
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RoomChatMessage(
+    @DocumentId val id: String = "",
+    val roomCode: String = "",
+    val senderUid: String = "",
+    val senderName: String = "",
+    val senderCornerId: Long = 0L,
+    val senderAvatarId: String = "",
+    val text: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+) {
+    val senderCorner: StarCorner
+        get() = StarCorner.fromId(senderCornerId.toInt())
+}
+
 @Keep
 @IgnoreExtraProperties
 data class OnlinePlayerRecord(
@@ -31,24 +54,31 @@ data class OnlinePlayerRecord(
     val slot: Long = 0L,
     val cornerId: Long = 0L,
     val host: Boolean = false,
-    val avatarId: String = ""
+    val avatarId: String = "",
+    val bot: Boolean = false
 ) {
-    fun toPlayerInfo(): PlayerInfo = PlayerInfo(
+    fun toPlayerInfo(
+        isOnline: Boolean? = null,
+        isReady: Boolean? = null
+    ): PlayerInfo = PlayerInfo(
         slot = slot.toInt(),
-        name = name.ifBlank { "Jugador ${slot + 1}" },
+        name = name.ifBlank { if (bot) "CPU ${slot + 1}" else "Jugador ${slot + 1}" },
         corner = StarCorner.fromId(cornerId.toInt()),
         isHost = host,
-        isBot = false,
-        avatarId = avatarId
+        isBot = bot,
+        avatarId = if (bot) "" else avatarId,
+        isOnline = if (bot) null else isOnline,
+        isReady = if (bot) null else isReady
     )
 
     fun toFirestoreMap(): Map<String, Any> = buildMap {
         put("uid", uid)
-        put("name", name.take(18).ifBlank { "Jugador" })
+        put("name", name.take(18).ifBlank { if (bot) "CPU" else "Jugador" })
         put("slot", slot)
         put("cornerId", cornerId)
         put("host", host)
-        if (avatarId.isNotBlank()) put("avatarId", avatarId.take(24))
+        if (!bot && avatarId.isNotBlank()) put("avatarId", avatarId.take(24))
+        if (bot) put("bot", true)
     }
 
     companion object {
@@ -58,7 +88,8 @@ data class OnlinePlayerRecord(
             slot = (map["slot"] as? Number)?.toLong() ?: 0L,
             cornerId = (map["cornerId"] as? Number)?.toLong() ?: 0L,
             host = map["host"] as? Boolean ?: false,
-            avatarId = map["avatarId"] as? String ?: ""
+            avatarId = map["avatarId"] as? String ?: "",
+            bot = map["bot"] as? Boolean ?: false
         )
     }
 }
@@ -70,9 +101,13 @@ data class OnlineRoom(
     val roomCode: String = "",
     val hostUid: String = "",
     val status: String = OnlineRoomStatus.WAITING.wireValue,
+    @get:PropertyName("isPublic")
+    @field:PropertyName("isPublic")
+    val isPublic: Boolean = false,
     val maxPlayers: Long = 2L,
     val memberUids: List<String> = emptyList(),
     val players: List<Map<String, Any?>> = emptyList(),
+    val cpuDifficulty: String = CpuDifficulty.MEDIUM.wireValue,
     val activeCorners: List<Long> = emptyList(),
     val boardState: String = "",
     val currentTurnIndex: Long = 0L,
@@ -84,6 +119,8 @@ data class OnlineRoom(
     val endReason: String? = null,
     val endedByUid: String? = null,
     val endedByName: String? = null,
+    val presence: Map<String, Any?> = emptyMap(),
+    val readyMap: Map<String, Any?> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -105,10 +142,106 @@ data class OnlineRoom(
             return if (fromDoc.size >= 2) fromDoc else StarCorner.cornersForPlayerCount(maxPlayers.toInt())
         }
 
-    fun toGameState(): GameState? {
+    val parsedPresence: Map<String, OnlinePresenceEntry>
+        get() = buildMap {
+            presence.forEach { (uid, raw) ->
+                val map = raw as? Map<*, *> ?: return@forEach
+                val active = map["active"] as? Boolean ?: false
+                val seenAtMillis = when (val ts = map["seenAt"]) {
+                    is Timestamp -> ts.toDate().time
+                    is Number -> ts.toLong()
+                    else -> 0L
+                }
+                put(uid, OnlinePresenceEntry(active = active, seenAtMillis = seenAtMillis))
+            }
+        }
+
+    fun isMemberOnline(
+        uid: String,
+        nowMs: Long = System.currentTimeMillis(),
+        selfActiveUid: String? = null
+    ): Boolean {
+        if (parsedStatus == OnlineRoomStatus.FINISHED) return false
+        if (selfActiveUid != null && uid == selfActiveUid) return true
+        val entry = parsedPresence[uid] ?: return false
+        if (!entry.active || entry.seenAtMillis <= 0L) return false
+        return (nowMs - entry.seenAtMillis) <= ONLINE_GRACE_WINDOW_MS
+    }
+
+    val parsedCpuDifficulty: CpuDifficulty
+        get() = CpuDifficulty.fromWire(cpuDifficulty)
+
+    val botPlayers: List<OnlinePlayerRecord>
+        get() = parsedPlayers.filter { it.bot }
+
+    val humanPlayers: List<OnlinePlayerRecord>
+        get() = parsedPlayers.filter { !it.bot }
+
+    val botCount: Int
+        get() = botPlayers.size
+
+    val totalPlayerCount: Int
+        get() = maxOf(parsedPlayers.size, memberUids.size)
+
+    val openSeatCount: Int
+        get() = (maxPlayers.toInt() - totalPlayerCount).coerceAtLeast(0)
+
+    val maxBotsAllowedNow: Int
+        get() = (maxPlayers.toInt() - memberUids.size).coerceAtLeast(0)
+
+    val isCurrentTurnBot: Boolean
+        get() = parsedStatus == OnlineRoomStatus.PLAYING && (
+            isBotUid(currentTurnUid) ||
+                parsedPlayers.getOrNull(currentTurnIndex.toInt())?.bot == true
+            )
+
+    val parsedReadyMap: Map<String, Boolean>
+        get() = buildMap {
+            readyMap.forEach { (uid, raw) ->
+                put(uid, raw as? Boolean ?: false)
+            }
+        }
+
+    val guestUids: List<String>
+        get() = memberUids.filter { it != hostUid }
+
+    val readyGuestCount: Int
+        get() = guestUids.count { isMemberReady(it) }
+
+    val isRoomFull: Boolean
+        get() = totalPlayerCount >= maxPlayers.toInt()
+
+    val isReadyToStart: Boolean
+        get() = parsedStatus == OnlineRoomStatus.WAITING &&
+            totalPlayerCount >= 2 &&
+            (guestUids.isNotEmpty() || botCount > 0) &&
+            guestUids.all { isMemberReady(it) }
+
+    fun isMemberReady(uid: String): Boolean {
+        if (uid == hostUid || isBotUid(uid)) return true
+        return parsedReadyMap[uid] == true
+    }
+
+    fun onlineOtherCount(
+        currentUserId: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Int {
+        if (parsedStatus == OnlineRoomStatus.FINISHED) return 0
+        return memberUids.count { uid -> uid != currentUserId && isMemberOnline(uid, nowMs) }
+    }
+
+    fun toGameState(
+        nowMs: Long = System.currentTimeMillis(),
+        selfActiveUid: String? = null
+    ): GameState? {
         val records = parsedPlayers
         if (records.size < 2 || boardState.length != 121) return null
-        val playerInfos = records.map { it.toPlayerInfo() }
+        val trackPresence = parsedStatus != OnlineRoomStatus.FINISHED
+        val playerInfos = records.map { rec ->
+            rec.toPlayerInfo(
+                isOnline = if (trackPresence && !rec.bot) isMemberOnline(rec.uid, nowMs, selfActiveUid) else null
+            )
+        }
         val board = ChineseCheckersEngine.decodeBoardState(boardState)
         val winner = if (parsedStatus == OnlineRoomStatus.FINISHED && !winnerUid.isNullOrBlank()) {
             records.firstOrNull { it.uid == winnerUid }?.toPlayerInfo()
@@ -145,5 +278,13 @@ data class OnlineRoom(
             moveCount = moveCount.toInt(),
             lastMove = parsedLastMove
         )
+    }
+
+    companion object {
+        const val ONLINE_GRACE_WINDOW_MS = 45_000L
+        const val BOT_UID_PREFIX = "cpu_"
+        private val BOT_UID_REGEX = Regex("^cpu_[1-5]$")
+
+        fun isBotUid(uid: String): Boolean = BOT_UID_REGEX.matches(uid)
     }
 }

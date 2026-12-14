@@ -16,8 +16,15 @@ android {
     applicationId = "com.aistudio.damaschinas.vrktmp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2
+    versionName = "1.1.0"
+
+    // Replace TU_USUARIO/TU_REPO with your GitHub repository path before pushing updates.
+    buildConfigField(
+      "String",
+      "UPDATE_MANIFEST_URL",
+      "\"https://raw.githubusercontent.com/TU_USUARIO/TU_REPO/main/version.json\""
+    )
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -102,6 +109,7 @@ dependencies {
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
+  implementation(libs.androidx.work.runtime.ktx)
   // implementation(libs.androidx.navigation.compose)
   // implementation(libs.androidx.room.ktx)
   // implementation(libs.androidx.room.runtime)

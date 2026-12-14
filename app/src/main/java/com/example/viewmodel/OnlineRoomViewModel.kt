@@ -4,22 +4,30 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.game.BoardColorConfig
+import com.example.game.ChineseCheckersBot
 import com.example.game.ChineseCheckersEngine
 import com.example.game.ColorAxis
+import com.example.game.CpuDifficulty
 import com.example.game.HexCoord
 import com.example.game.StarCorner
 import com.example.online.OnlineRoom
 import com.example.online.OnlineRoomRepository
 import com.example.online.OnlineRoomStatus
+import com.example.online.RoomChatMessage
 import com.example.online.friendlyFirestoreErrorMessage
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flatMapLatest
@@ -27,7 +35,9 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface OnlineListUiState {
     data object Loading : OnlineListUiState
@@ -35,9 +45,50 @@ sealed interface OnlineListUiState {
     data class Error(val message: String) : OnlineListUiState
 }
 
+sealed interface HostRoomAlert {
+    data class PlayerJoined(
+        val roomCode: String,
+        val playerName: String,
+        val playerCount: Int,
+        val maxPlayers: Int,
+        val isRoomFull: Boolean
+    ) : HostRoomAlert
+
+    data class PlayerReady(
+        val roomCode: String,
+        val playerName: String,
+        val readyGuests: Int,
+        val totalGuests: Int,
+        val allReady: Boolean
+    ) : HostRoomAlert
+
+    data class NewChatMessage(
+        val roomCode: String,
+        val senderName: String,
+        val text: String,
+        val inForeground: Boolean
+    ) : HostRoomAlert
+
+    data class YourTurn(
+        val roomCode: String,
+        val previousPlayerName: String?,
+        val moveCount: Long
+    ) : HostRoomAlert
+}
+
+enum class OnlineLobbyTab {
+    PUBLIC_ROOMS,
+    CREATE,
+    JOIN_CODE
+}
+
 data class OnlineFeatureUiState(
-    val tabIsCreate: Boolean = true,
+    val lobbyTab: OnlineLobbyTab = OnlineLobbyTab.PUBLIC_ROOMS,
+    val createIsPublic: Boolean = false,
+    val publicFilterPlayers: Int? = null,
     val createColorConfig: BoardColorConfig = BoardColorConfig(playerCount = 2),
+    val createBotCount: Int = 0,
+    val createCpuDifficulty: CpuDifficulty = CpuDifficulty.MEDIUM,
     val joinCodeInput: String = "",
     val activeRoomCode: String? = null,
     val activeRoom: OnlineRoom? = null,
@@ -48,6 +99,10 @@ data class OnlineFeatureUiState(
     val boardRotationDegrees: Float = 0f,
     val hasAutoRotatedForRoom: String? = null,
     val animatingMarble: AnimatingMarble? = null,
+    val chatMessages: List<RoomChatMessage> = emptyList(),
+    val isChatOpen: Boolean = false,
+    val isSendingChat: Boolean = false,
+    val unreadChatCount: Int = 0,
     val banner: BannerMessage? = null
 ) {
     val selectedMaxPlayers: Int
@@ -64,14 +119,44 @@ class OnlineRoomViewModel(
     private val _uiState = MutableStateFlow(OnlineFeatureUiState())
     val uiState: StateFlow<OnlineFeatureUiState> = _uiState.asStateFlow()
 
+    private val _hostAlerts = MutableSharedFlow<HostRoomAlert>(extraBufferCapacity = 16)
+    val hostAlerts: SharedFlow<HostRoomAlert> = _hostAlerts.asSharedFlow()
+
+    private data class HostedRoomBaseline(
+        val memberUids: Set<String>,
+        val readyUids: Set<String>
+    )
+
+    private data class TurnBaseline(
+        val status: OnlineRoomStatus,
+        val moveCount: Long,
+        val currentTurnUid: String
+    )
+
     private val activeRoomCodeFlow = MutableStateFlow<String?>(null)
     private var bannerJob: Job? = null
     private var animJob: Job? = null
+    private var presenceHeartbeatJob: Job? = null
+    private var onlineBotTurnJob: Job? = null
+    private var scheduledBotTurnKey: String? = null
+    private var failedBotTurnKey: String? = null
+    private var failedBotTurnAttempts: Int = 0
+    private val backgroundBotJobs = mutableMapOf<String, Job>()
+    private var hasUserChangedCreateDifficulty: Boolean = false
+    private var isAppInForeground: Boolean = true
+    private var heartbeatRoomCode: String? = null
     private var lastObservedMoveCount: Long = -1L
     private var animSeq = 0
+    private val hostedRoomBaselines = mutableMapOf<String, HostedRoomBaseline>()
+    private val turnBaselines = mutableMapOf<String, TurnBaseline>()
+    private var chatBaselineRoomCode: String? = null
+    private val knownChatMessageIds = mutableSetOf<String>()
 
     val myRoomsState: StateFlow<OnlineListUiState> = repository.observeMyRooms(currentUserId)
-        .map<List<OnlineRoom>, OnlineListUiState> { OnlineListUiState.Success(it) }
+        .map<List<OnlineRoom>, OnlineListUiState> { rooms ->
+            inspectRoomsForAlertsAndBots(rooms)
+            OnlineListUiState.Success(rooms)
+        }
         .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }
                 .filterIsInstance<FirebaseFirestoreException>()
@@ -87,7 +172,30 @@ class OnlineRoomViewModel(
         }
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000L),
+            started = SharingStarted.Eagerly,
+            initialValue = OnlineListUiState.Loading
+        )
+
+    val publicRoomsState: StateFlow<OnlineListUiState> = repository.observePublicWaitingRooms()
+        .map<List<OnlineRoom>, OnlineListUiState> { rooms ->
+            OnlineListUiState.Success(rooms)
+        }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            val rootError = firestoreError ?: error
+            Log.w(TAG, "Error observing public online rooms", rootError)
+            emit(
+                OnlineListUiState.Error(
+                    friendlyFirestoreErrorMessage(rootError, "No se pudieron cargar las salas públicas.")
+                )
+            )
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
             initialValue = OnlineListUiState.Loading
         )
 
@@ -123,11 +231,252 @@ class OnlineRoomViewModel(
                     )
                 }
         }
+
+        viewModelScope.launch {
+            activeRoomCodeFlow
+                .flatMapLatest { code ->
+                    if (code.isNullOrBlank()) {
+                        flowOf<Pair<String?, List<RoomChatMessage>>>(null to emptyList())
+                    } else {
+                        repository.observeChatMessages(code)
+                            .map<List<RoomChatMessage>, Pair<String?, List<RoomChatMessage>>> { code to it }
+                            .catch { error ->
+                                val firestoreError = generateSequence(error) { it.cause }
+                                    .filterIsInstance<FirebaseFirestoreException>()
+                                    .firstOrNull()
+                                if (firestoreError == null && error is CancellationException) throw error
+                                Log.w(TAG, "Error observing chat messages for $code", firestoreError ?: error)
+                                emit(code to emptyList())
+                            }
+                    }
+                }
+                .collect { (code, messages) ->
+                    handleChatSnapshot(code, messages)
+                }
+        }
+    }
+
+    private fun inspectRoomsForAlertsAndBots(rooms: List<OnlineRoom>) {
+        val activeWaitingCodes = mutableSetOf<String>()
+        val activePlayingCodes = mutableSetOf<String>()
+        val currentActiveCode = _uiState.value.activeRoomCode
+
+        rooms.forEach { room ->
+            evaluateTurnAlert(room)
+            if (room.hostUid == currentUserId && room.parsedStatus == OnlineRoomStatus.WAITING) {
+                activeWaitingCodes.add(room.roomCode)
+                evaluateHostedWaitingRoom(room)
+            }
+            if (room.parsedStatus == OnlineRoomStatus.PLAYING) {
+                activePlayingCodes.add(room.roomCode)
+                if (room.roomCode != currentActiveCode && room.isCurrentTurnBot) {
+                    maybeScheduleBackgroundBotTurn(room)
+                } else if (!room.isCurrentTurnBot || room.roomCode == currentActiveCode) {
+                    backgroundBotJobs.remove(room.roomCode)?.cancel()
+                }
+            }
+        }
+        hostedRoomBaselines.keys.retainAll(activeWaitingCodes)
+        turnBaselines.keys.retainAll(activeWaitingCodes + activePlayingCodes)
+        val staleBgCodes = backgroundBotJobs.keys.filter { it !in activePlayingCodes }
+        staleBgCodes.forEach { code -> backgroundBotJobs.remove(code)?.cancel() }
+    }
+
+    private fun evaluateTurnAlert(room: OnlineRoom) {
+        val status = room.parsedStatus
+        val prev = turnBaselines[room.roomCode]
+        turnBaselines[room.roomCode] = TurnBaseline(status, room.moveCount, room.currentTurnUid)
+
+        if (status != OnlineRoomStatus.PLAYING) return
+        if (room.currentTurnUid != currentUserId) return
+
+        // Avoid firing on the initial cold load of an already-existing room,
+        // UNLESS the match just transitioned from WAITING -> PLAYING or moveCount increased.
+        val isNewTurnForMe = when {
+            prev == null -> false
+            prev.status == OnlineRoomStatus.WAITING -> true
+            prev.moveCount != room.moveCount -> true
+            prev.currentTurnUid != currentUserId -> true
+            else -> false
+        }
+        if (!isNewTurnForMe) return
+
+        val viewingThisRoomInForeground = isAppInForeground && _uiState.value.activeRoomCode == room.roomCode
+        if (viewingThisRoomInForeground) return
+
+        val prevSlot = (room.lastMove?.get("playerSlot") as? Number)?.toInt()
+        val prevName = prevSlot?.let { slot ->
+            room.parsedPlayers.firstOrNull { it.slot.toInt() == slot }?.name
+        }
+        _hostAlerts.tryEmit(
+            HostRoomAlert.YourTurn(
+                roomCode = room.roomCode,
+                previousPlayerName = prevName,
+                moveCount = room.moveCount
+            )
+        )
+        if (isAppInForeground) {
+            showBanner("¡Es tu turno en la sala ${room.roomCode}!")
+        }
+    }
+
+    private fun maybeScheduleBackgroundBotTurn(room: OnlineRoom) {
+        if (currentUserId !in room.memberUids || !room.isCurrentTurnBot) return
+        val key = "${room.roomCode}:${room.moveCount}:${room.currentTurnUid}"
+        if (backgroundBotJobs[room.roomCode]?.isActive == true) return
+        val delayMs = computeBotFailoverDelayMs(room, isInsideActiveRoom = false)
+        backgroundBotJobs[room.roomCode] = viewModelScope.launch {
+            delay(delayMs)
+            val currentRooms = (myRoomsState.value as? OnlineListUiState.Success)?.rooms.orEmpty()
+            val latest = currentRooms.firstOrNull { it.roomCode == room.roomCode } ?: return@launch
+            if (
+                latest.parsedStatus != OnlineRoomStatus.PLAYING ||
+                latest.moveCount != room.moveCount ||
+                latest.currentTurnUid != room.currentTurnUid ||
+                !latest.isCurrentTurnBot
+            ) {
+                return@launch
+            }
+            withContext(Dispatchers.Default) {
+                repository.tryAdvanceSingleBotTurn(latest)
+            }
+            backgroundBotJobs.remove(room.roomCode)
+            Log.d(TAG, "Background bot failover executed for $key")
+        }
+    }
+
+    private fun computeBotFailoverDelayMs(room: OnlineRoom, isInsideActiveRoom: Boolean): Long {
+        val baseOffset = if (isInsideActiveRoom) 0L else 1_200L
+        if (room.hostUid == currentUserId) {
+            return ONLINE_BOT_THINK_DELAY_MS + baseOffset
+        }
+        val hostOnline = room.isMemberOnline(room.hostUid)
+        val guestOrder = room.guestUids.indexOf(currentUserId).coerceAtLeast(0)
+        return if (!hostOnline) {
+            // Host is offline or closed the app -> guest takes over promptly!
+            900L + (guestOrder * 450L) + baseOffset
+        } else {
+            // Host appears online -> give host a short lead window, then fail over automatically if host closed the app.
+            2_400L + (guestOrder * 500L) + baseOffset
+        }
+    }
+
+    private fun evaluateHostedWaitingRoom(room: OnlineRoom) {
+        if (room.hostUid != currentUserId || room.parsedStatus != OnlineRoomStatus.WAITING) return
+        val currentMembers = room.memberUids.toSet()
+        val currentReady = room.guestUids.filter { room.isMemberReady(it) }.toSet()
+        val previous = hostedRoomBaselines[room.roomCode]
+        hostedRoomBaselines[room.roomCode] = HostedRoomBaseline(currentMembers, currentReady)
+
+        if (previous == null) return
+
+        val joinedUids = currentMembers - previous.memberUids - currentUserId
+        if (joinedUids.isNotEmpty()) {
+            val playersByUid = room.parsedPlayers.associateBy { it.uid }
+            joinedUids.forEach { joinedUid ->
+                val name = playersByUid[joinedUid]?.name?.ifBlank { "Un jugador" } ?: "Un jugador"
+                val count = room.totalPlayerCount
+                val max = room.maxPlayers.toInt()
+                val full = room.isRoomFull
+                _hostAlerts.tryEmit(
+                    HostRoomAlert.PlayerJoined(
+                        roomCode = room.roomCode,
+                        playerName = name,
+                        playerCount = count,
+                        maxPlayers = max,
+                        isRoomFull = full
+                    )
+                )
+                val msg = if (full) {
+                    "¡$name se unió! Sala ${room.roomCode} llena ($count/$max) y lista."
+                } else {
+                    "¡$name se unió a la sala ${room.roomCode} ($count/$max)!"
+                }
+                showBanner(msg)
+            }
+        }
+
+        val newlyReadyUids = currentReady - previous.readyUids
+        if (newlyReadyUids.isNotEmpty()) {
+            val playersByUid = room.parsedPlayers.associateBy { it.uid }
+            val lastUid = newlyReadyUids.last()
+            val name = playersByUid[lastUid]?.name?.ifBlank { "Un jugador" } ?: "Un jugador"
+            val readyGuests = room.readyGuestCount
+            val totalGuests = room.guestUids.size
+            val allReady = room.isReadyToStart
+            _hostAlerts.tryEmit(
+                HostRoomAlert.PlayerReady(
+                    roomCode = room.roomCode,
+                    playerName = name,
+                    readyGuests = readyGuests,
+                    totalGuests = totalGuests,
+                    allReady = allReady
+                )
+            )
+            val msg = if (allReady) {
+                "¡Sala ${room.roomCode} lista para jugar! Todos los jugadores están listos."
+            } else {
+                "$name marcó Listo para jugar ($readyGuests/$totalGuests)."
+            }
+            showBanner(msg)
+        }
+    }
+
+    private fun handleChatSnapshot(code: String?, messages: List<RoomChatMessage>) {
+        if (code.isNullOrBlank()) {
+            chatBaselineRoomCode = null
+            knownChatMessageIds.clear()
+            _uiState.update {
+                it.copy(
+                    chatMessages = emptyList(),
+                    isChatOpen = false,
+                    unreadChatCount = 0
+                )
+            }
+            return
+        }
+
+        val isInitialForRoom = chatBaselineRoomCode != code
+        if (isInitialForRoom) {
+            chatBaselineRoomCode = code
+            knownChatMessageIds.clear()
+            messages.forEach { msg -> if (msg.id.isNotBlank()) knownChatMessageIds.add(msg.id) }
+            _uiState.update { it.copy(chatMessages = messages, unreadChatCount = 0) }
+            return
+        }
+
+        val incomingFromOthers = messages.filter { msg ->
+            msg.id.isNotBlank() &&
+                knownChatMessageIds.add(msg.id) &&
+                msg.senderUid != currentUserId
+        }
+
+        val chatOpen = _uiState.value.isChatOpen
+        _uiState.update { state ->
+            state.copy(
+                chatMessages = messages,
+                unreadChatCount = if (chatOpen) 0 else state.unreadChatCount + incomingFromOthers.size
+            )
+        }
+
+        val newest = incomingFromOthers.lastOrNull()
+        if (newest != null && (!chatOpen || !isAppInForeground)) {
+            _hostAlerts.tryEmit(
+                HostRoomAlert.NewChatMessage(
+                    roomCode = code,
+                    senderName = newest.senderName.ifBlank { "Jugador" },
+                    text = newest.text,
+                    inForeground = isAppInForeground
+                )
+            )
+        }
     }
 
     private fun handleRoomSnapshot(room: OnlineRoom?) {
         val currentCode = _uiState.value.activeRoomCode
         if (currentCode != null && room == null) {
+            stopPresenceHeartbeat()
+            cancelOnlineBotTurn()
             activeRoomCodeFlow.value = null
             lastObservedMoveCount = -1L
             _uiState.update {
@@ -144,9 +493,14 @@ class OnlineRoomViewModel(
         }
 
         if (room == null) {
+            stopPresenceHeartbeat()
+            cancelOnlineBotTurn()
             _uiState.update { it.copy(activeRoom = null) }
             return
         }
+
+        evaluateHostedWaitingRoom(room)
+        evaluateTurnAlert(room)
 
         var nextRotation = _uiState.value.boardRotationDegrees
         var rotatedRoom = _uiState.value.hasAutoRotatedForRoom
@@ -201,10 +555,51 @@ class OnlineRoomViewModel(
                 validMoves = refreshedMoves
             )
         }
+        syncPresenceHeartbeat()
+        maybeScheduleOnlineBotTurn(room)
     }
 
-    fun selectTab(isCreate: Boolean) {
-        _uiState.update { it.copy(tabIsCreate = isCreate) }
+    fun selectLobbyTab(tab: OnlineLobbyTab) {
+        _uiState.update { it.copy(lobbyTab = tab) }
+    }
+
+    fun selectCreateVisibility(isPublic: Boolean) {
+        _uiState.update { it.copy(createIsPublic = isPublic) }
+    }
+
+    fun selectPublicFilterPlayers(playerCount: Int?) {
+        _uiState.update { it.copy(publicFilterPlayers = playerCount) }
+    }
+
+    fun setWaitingRoomVisibility(isPublic: Boolean) {
+        val room = _uiState.value.activeRoom ?: return
+        if (room.hostUid != currentUserId || room.parsedStatus != OnlineRoomStatus.WAITING || _uiState.value.isBusy) return
+        if (room.isPublic == isPublic) return
+        viewModelScope.launch {
+            val result = repository.updateRoomVisibility(room, isPublic)
+            result.fold(
+                onSuccess = {
+                    val msg = if (isPublic) {
+                        "Sala ${room.roomCode} ahora es PÚBLICA (visible y accesible por código)."
+                    } else {
+                        "Sala ${room.roomCode} ahora es PRIVADA (solo accesible con código)."
+                    }
+                    showBanner(msg)
+                },
+                onFailure = { error ->
+                    showBanner(
+                        friendlyFirestoreErrorMessage(error, "No se pudo cambiar la visibilidad de la sala."),
+                        isError = true
+                    )
+                }
+            )
+        }
+    }
+
+    fun syncDefaultCpuDifficulty(difficulty: CpuDifficulty) {
+        if (!hasUserChangedCreateDifficulty) {
+            _uiState.update { it.copy(createCpuDifficulty = difficulty) }
+        }
     }
 
     fun selectMaxPlayers(count: Int) {
@@ -212,7 +607,69 @@ class OnlineRoomViewModel(
             2, 3, 4, 6 -> count
             else -> 2
         }
-        _uiState.update { it.copy(createColorConfig = it.createColorConfig.withPlayerCount(valid)) }
+        _uiState.update {
+            it.copy(
+                createColorConfig = it.createColorConfig.withPlayerCount(valid),
+                createBotCount = it.createBotCount.coerceIn(0, (valid - 1).coerceAtLeast(0))
+            )
+        }
+    }
+
+    fun selectCreateBotCount(count: Int) {
+        _uiState.update { state ->
+            val maxBots = (state.selectedMaxPlayers - 1).coerceAtLeast(0)
+            state.copy(createBotCount = count.coerceIn(0, maxBots))
+        }
+    }
+
+    fun selectCreateCpuDifficulty(difficulty: CpuDifficulty) {
+        hasUserChangedCreateDifficulty = true
+        _uiState.update { it.copy(createCpuDifficulty = difficulty) }
+    }
+
+    fun setWaitingRoomBotCount(targetBotCount: Int) {
+        val room = _uiState.value.activeRoom ?: return
+        if (room.hostUid != currentUserId || room.parsedStatus != OnlineRoomStatus.WAITING || _uiState.value.isBusy) return
+        val clamped = targetBotCount.coerceIn(0, room.maxBotsAllowedNow)
+        if (clamped == room.botCount) return
+        viewModelScope.launch {
+            val result = repository.updateWaitingBots(room, clamped, room.parsedCpuDifficulty)
+            result.onFailure { error ->
+                showBanner(
+                    friendlyFirestoreErrorMessage(error, "No se pudieron actualizar los jugadores CPU."),
+                    isError = true
+                )
+            }
+        }
+    }
+
+    fun removeWaitingRoomBot(botUid: String) {
+        val room = _uiState.value.activeRoom ?: return
+        if (room.hostUid != currentUserId || room.parsedStatus != OnlineRoomStatus.WAITING || _uiState.value.isBusy) return
+        viewModelScope.launch {
+            val result = repository.removeWaitingBot(room, botUid)
+            result.onFailure { error ->
+                showBanner(
+                    friendlyFirestoreErrorMessage(error, "No se pudo quitar la CPU de la sala."),
+                    isError = true
+                )
+            }
+        }
+    }
+
+    fun setWaitingRoomCpuDifficulty(difficulty: CpuDifficulty) {
+        val room = _uiState.value.activeRoom ?: return
+        if (room.hostUid != currentUserId || room.parsedStatus != OnlineRoomStatus.WAITING || _uiState.value.isBusy) return
+        if (room.parsedCpuDifficulty == difficulty) return
+        viewModelScope.launch {
+            val result = repository.updateWaitingBots(room, room.botCount, difficulty)
+            result.onFailure { error ->
+                showBanner(
+                    friendlyFirestoreErrorMessage(error, "No se pudo cambiar la dificultad de la CPU."),
+                    isError = true
+                )
+            }
+        }
     }
 
     fun selectCreateAxis(axis: ColorAxis) {
@@ -291,13 +748,70 @@ class OnlineRoomViewModel(
         _uiState.update { it.copy(banner = null) }
     }
 
+    fun setChatOpen(open: Boolean) {
+        _uiState.update { state ->
+            state.copy(
+                isChatOpen = open,
+                unreadChatCount = if (open) 0 else state.unreadChatCount
+            )
+        }
+    }
+
+    fun sendChatMessage(rawText: String, preferredName: String, avatarId: String = "") {
+        val room = _uiState.value.activeRoom ?: return
+        val cleanText = rawText.trim().take(240)
+        if (cleanText.isEmpty() || _uiState.value.isSendingChat) return
+
+        val myRecord = room.parsedPlayers.firstOrNull { it.uid == currentUserId }
+        val senderName = myRecord?.name?.ifBlank { preferredName } ?: preferredName.ifBlank { defaultDisplayName }
+        val senderCornerId = myRecord?.cornerId?.toInt() ?: 0
+        val senderAvatar = myRecord?.avatarId?.ifBlank { avatarId } ?: avatarId
+
+        _uiState.update { it.copy(isSendingChat = true) }
+        viewModelScope.launch {
+            val result = repository.sendChatMessage(
+                roomCode = room.roomCode,
+                text = cleanText,
+                senderName = senderName,
+                senderCornerId = senderCornerId,
+                senderAvatarId = senderAvatar
+            )
+            _uiState.update { it.copy(isSendingChat = false) }
+            result.onFailure { error ->
+                showBanner(
+                    friendlyFirestoreErrorMessage(error, "No se pudo enviar el mensaje."),
+                    isError = true
+                )
+            }
+        }
+    }
+
+    fun toggleMyReadyStatus() {
+        val room = _uiState.value.activeRoom ?: return
+        if (room.parsedStatus != OnlineRoomStatus.WAITING || _uiState.value.isBusy) return
+        val currentlyReady = room.parsedReadyMap[currentUserId] == true
+        val nextReady = !currentlyReady
+        viewModelScope.launch {
+            val result = repository.setPlayerReady(room.roomCode, nextReady)
+            result.onFailure { error ->
+                showBanner(
+                    friendlyFirestoreErrorMessage(error, "No se pudo actualizar tu estado de listo."),
+                    isError = true
+                )
+            }
+        }
+    }
+
     fun createRoom(preferredName: String, avatarId: String = "") {
         if (_uiState.value.isBusy) return
         val name = preferredName.trim().ifBlank { defaultDisplayName }
         val config = _uiState.value.createColorConfig
+        val botCount = _uiState.value.createBotCount
+        val cpuDifficulty = _uiState.value.createCpuDifficulty
+        val isPublic = _uiState.value.createIsPublic
         _uiState.update { it.copy(isBusy = true) }
         viewModelScope.launch {
-            val result = repository.createRoom(name, config, avatarId)
+            val result = repository.createRoom(name, config, avatarId, botCount, cpuDifficulty, isPublic)
             result.fold(
                 onSuccess = { code ->
                     lastObservedMoveCount = -1L
@@ -311,7 +825,13 @@ class OnlineRoomViewModel(
                             validMoves = emptyMap()
                         )
                     }
-                    showBanner("Sala $code creada. Comparte el código con tus amigos.")
+                    syncPresenceHeartbeat()
+                    val msg = if (isPublic) {
+                        "Sala pública $code creada. Visible para todos y también accesible por código."
+                    } else {
+                        "Sala privada $code creada. Comparte el código con tus amigos."
+                    }
+                    showBanner(msg)
                 },
                 onFailure = { error ->
                     _uiState.update { it.copy(isBusy = false) }
@@ -348,6 +868,7 @@ class OnlineRoomViewModel(
                             validMoves = emptyMap()
                         )
                     }
+                    syncPresenceHeartbeat()
                     showBanner("Entraste a la sala $code")
                 },
                 onFailure = { error ->
@@ -373,6 +894,7 @@ class OnlineRoomViewModel(
                 validMoves = emptyMap()
             )
         }
+        syncPresenceHeartbeat()
     }
 
     fun startActiveMatch() {
@@ -391,8 +913,56 @@ class OnlineRoomViewModel(
         }
     }
 
+    fun setForegroundPresence(inForeground: Boolean) {
+        val prevRoom = _uiState.value.activeRoom
+        val prevCode = prevRoom?.roomCode ?: _uiState.value.activeRoomCode
+        isAppInForeground = inForeground
+        if (inForeground) {
+            syncPresenceHeartbeat()
+            maybeScheduleOnlineBotTurn(prevRoom)
+        } else {
+            stopPresenceHeartbeat()
+            if (!prevCode.isNullOrBlank() && (prevRoom == null || prevRoom.parsedStatus != OnlineRoomStatus.FINISHED)) {
+                viewModelScope.launch {
+                    withContext(NonCancellable) {
+                        repository.updatePresence(prevCode, active = false)
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun prepareForSignOut() {
+        val room = _uiState.value.activeRoom
+        val code = room?.roomCode ?: _uiState.value.activeRoomCode
+        stopPresenceHeartbeat()
+        cancelOnlineBotTurn()
+        activeRoomCodeFlow.value = null
+        lastObservedMoveCount = -1L
+        _uiState.update {
+            it.copy(
+                activeRoomCode = null,
+                activeRoom = null,
+                selectedHole = null,
+                validMoves = emptyMap(),
+                animatingMarble = null,
+                hasAutoRotatedForRoom = null
+            )
+        }
+        withContext(NonCancellable) {
+            if (room != null && room.parsedStatus == OnlineRoomStatus.WAITING) {
+                repository.leaveWaitingRoom(room)
+            } else if (!code.isNullOrBlank() && (room == null || room.parsedStatus == OnlineRoomStatus.PLAYING)) {
+                repository.updatePresence(code, active = false)
+            }
+        }
+    }
+
     fun leaveCurrentRoom() {
         val room = _uiState.value.activeRoom
+        val code = room?.roomCode ?: _uiState.value.activeRoomCode
+        stopPresenceHeartbeat()
+        cancelOnlineBotTurn()
         activeRoomCodeFlow.value = null
         lastObservedMoveCount = -1L
         _uiState.update {
@@ -407,9 +977,149 @@ class OnlineRoomViewModel(
         }
         if (room != null && room.parsedStatus == OnlineRoomStatus.WAITING) {
             viewModelScope.launch {
-                repository.leaveWaitingRoom(room)
+                withContext(NonCancellable) {
+                    repository.leaveWaitingRoom(room)
+                }
+            }
+        } else if (!code.isNullOrBlank() && (room == null || room.parsedStatus == OnlineRoomStatus.PLAYING)) {
+            viewModelScope.launch {
+                withContext(NonCancellable) {
+                    repository.updatePresence(code, active = false)
+                }
             }
         }
+    }
+
+    private fun syncPresenceHeartbeat() {
+        val room = _uiState.value.activeRoom
+        val code = room?.roomCode ?: _uiState.value.activeRoomCode
+        val shouldPulse = isAppInForeground &&
+            !code.isNullOrBlank() &&
+            (room == null || room.parsedStatus != OnlineRoomStatus.FINISHED)
+
+        if (!shouldPulse) {
+            stopPresenceHeartbeat()
+            return
+        }
+
+        if (presenceHeartbeatJob?.isActive == true && heartbeatRoomCode == code) {
+            return
+        }
+
+        stopPresenceHeartbeat()
+        val targetCode = code ?: return
+        heartbeatRoomCode = targetCode
+        presenceHeartbeatJob = viewModelScope.launch {
+            while (isActive) {
+                repository.updatePresence(targetCode, active = true)
+                delay(PRESENCE_HEARTBEAT_INTERVAL_MS)
+            }
+        }
+    }
+
+    private fun stopPresenceHeartbeat() {
+        presenceHeartbeatJob?.cancel()
+        presenceHeartbeatJob = null
+        heartbeatRoomCode = null
+    }
+
+    private fun maybeScheduleOnlineBotTurn(room: OnlineRoom?) {
+        if (
+            room == null ||
+            room.parsedStatus != OnlineRoomStatus.PLAYING ||
+            currentUserId !in room.memberUids ||
+            !room.isCurrentTurnBot
+        ) {
+            cancelOnlineBotTurn()
+            failedBotTurnKey = null
+            failedBotTurnAttempts = 0
+            return
+        }
+
+        val turnKey = "${room.roomCode}:${room.moveCount}:${room.currentTurnUid}"
+        if (failedBotTurnKey != turnKey) {
+            failedBotTurnKey = null
+            failedBotTurnAttempts = 0
+        }
+        if (failedBotTurnAttempts >= MAX_BOT_SUBMIT_RETRIES) return
+        if (scheduledBotTurnKey == turnKey && onlineBotTurnJob?.isActive == true) return
+
+        cancelOnlineBotTurn()
+        scheduledBotTurnKey = turnKey
+        val retryBackoffMs = if (failedBotTurnAttempts > 0) 1_500L * (1L shl (failedBotTurnAttempts - 1)) else 0L
+        val delayMs = computeBotFailoverDelayMs(room, isInsideActiveRoom = true) + retryBackoffMs
+        onlineBotTurnJob = viewModelScope.launch {
+            delay(delayMs)
+            val latestRoom = _uiState.value.activeRoom
+            if (
+                latestRoom == null ||
+                latestRoom.roomCode != room.roomCode ||
+                latestRoom.moveCount != room.moveCount ||
+                latestRoom.currentTurnUid != room.currentTurnUid ||
+                latestRoom.parsedStatus != OnlineRoomStatus.PLAYING ||
+                !latestRoom.isCurrentTurnBot
+            ) {
+                return@launch
+            }
+
+            val gameState = latestRoom.toGameState() ?: return@launch
+            if (gameState.winner != null || !gameState.currentPlayer.isBot) return@launch
+
+            val bestMove = withContext(Dispatchers.Default) {
+                ChineseCheckersBot.chooseBestMove(
+                    state = gameState,
+                    difficulty = latestRoom.parsedCpuDifficulty
+                )
+            } ?: return@launch
+
+            val nextState = ChineseCheckersEngine.applyMove(
+                gameState,
+                bestMove.from,
+                bestMove.to,
+                bestMove.path
+            ) ?: return@launch
+            val appliedMove = nextState.lastMove ?: return@launch
+
+            val result = repository.submitMove(latestRoom, nextState, appliedMove)
+            result.fold(
+                onSuccess = {
+                    failedBotTurnKey = null
+                    failedBotTurnAttempts = 0
+                },
+                onFailure = { error ->
+                    scheduledBotTurnKey = null
+                    failedBotTurnKey = turnKey
+                    failedBotTurnAttempts++
+                    Log.w(
+                        TAG,
+                        "Online CPU move submit failed (attempt $failedBotTurnAttempts) for ${latestRoom.roomCode}",
+                        error
+                    )
+                    if (failedBotTurnAttempts < MAX_BOT_SUBMIT_RETRIES) {
+                        maybeScheduleOnlineBotTurn(_uiState.value.activeRoom)
+                    } else {
+                        showBanner(
+                            friendlyFirestoreErrorMessage(error, "No se pudo registrar la jugada de la CPU."),
+                            isError = true
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    private fun cancelOnlineBotTurn() {
+        onlineBotTurnJob?.cancel()
+        onlineBotTurnJob = null
+        scheduledBotTurnKey = null
+    }
+
+    override fun onCleared() {
+        stopPresenceHeartbeat()
+        cancelOnlineBotTurn()
+        backgroundBotJobs.values.forEach { it.cancel() }
+        backgroundBotJobs.clear()
+        super.onCleared()
     }
 
     fun surrenderActiveMatch() {
@@ -604,5 +1314,8 @@ class OnlineRoomViewModel(
 
     private companion object {
         const val TAG = "OnlineRoomVM"
+        const val PRESENCE_HEARTBEAT_INTERVAL_MS = 18_000L
+        const val ONLINE_BOT_THINK_DELAY_MS = 650L
+        const val MAX_BOT_SUBMIT_RETRIES = 3
     }
 }
