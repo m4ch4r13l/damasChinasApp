@@ -1,0 +1,259 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[A-Z0-9]{6}$');
+    }
+
+    function isValidUid(uid) {
+      return uid is string && uid.size() >= 1 && uid.size() <= 128;
+    }
+
+    function isValidLastMove(m) {
+      return m is map &&
+             m.keys().hasAll(['fromQ', 'fromR', 'toQ', 'toR', 'playerSlot', 'path']) &&
+             m.keys().hasOnly(['fromQ', 'fromR', 'toQ', 'toR', 'playerSlot', 'path']) &&
+             m.fromQ is int && m.fromQ >= -8 && m.fromQ <= 8 &&
+             m.fromR is int && m.fromR >= -8 && m.fromR <= 8 &&
+             m.toQ is int && m.toQ >= -8 && m.toQ <= 8 &&
+             m.toR is int && m.toR >= -8 && m.toR <= 8 &&
+             m.playerSlot is int && m.playerSlot >= 0 && m.playerSlot < 6 &&
+             m.path is list && m.path.size() >= 2 && m.path.size() <= 30 &&
+             m.path[0] is string && m.path[0].size() <= 10;
+    }
+
+    function isValidOnlineRoom(data, roomCode) {
+      return data.keys().hasAll([
+               'roomCode', 'hostUid', 'status', 'maxPlayers', 'memberUids',
+               'players', 'boardState', 'currentTurnIndex', 'currentTurnUid',
+               'moveCount', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'roomCode', 'hostUid', 'status', 'maxPlayers', 'memberUids',
+               'players', 'activeCorners', 'boardState', 'currentTurnIndex', 'currentTurnUid',
+               'moveCount', 'lastMove', 'winnerUid', 'winnerName',
+               'endReason', 'endedByUid', 'endedByName',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.roomCode == roomCode &&
+             isValidUid(data.hostUid) &&
+             data.status in ['waiting', 'playing', 'finished'] &&
+             data.maxPlayers is int && data.maxPlayers >= 2 && data.maxPlayers <= 6 &&
+             data.memberUids is list &&
+             data.memberUids.size() >= 1 && data.memberUids.size() <= data.maxPlayers &&
+             data.memberUids[0] == data.hostUid &&
+             data.players is list &&
+             data.players.size() == data.memberUids.size() &&
+             data.players[0] is map &&
+             (!('activeCorners' in data) || (data.activeCorners is list && data.activeCorners.size() >= 2 && data.activeCorners.size() <= 6)) &&
+             data.boardState is string &&
+             (
+               (data.status == 'waiting' && data.boardState.size() == 0) ||
+               (data.status != 'waiting' && data.boardState.size() == 121 && data.boardState.matches('^[.0-5]{121}$'))
+             ) &&
+             data.currentTurnIndex is int &&
+             data.currentTurnIndex >= 0 && data.currentTurnIndex < data.players.size() &&
+             isValidUid(data.currentTurnUid) &&
+             data.currentTurnUid in data.memberUids &&
+             data.moveCount is int && data.moveCount >= 0 && data.moveCount <= 10000 &&
+             (!('lastMove' in data) || isValidLastMove(data.lastMove)) &&
+             (!('winnerUid' in data) || isValidUid(data.winnerUid)) &&
+             (!('winnerName' in data) || (data.winnerName is string && data.winnerName.size() >= 1 && data.winnerName.size() <= 30)) &&
+             (!('endReason' in data) || data.endReason in ['normal', 'resign', 'terminated']) &&
+             (!('endedByUid' in data) || isValidUid(data.endedByUid)) &&
+             (!('endedByName' in data) || (data.endedByName is string && data.endedByName.size() >= 1 && data.endedByName.size() <= 30)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isJoinAction(prev, next, uid, diffKeys) {
+      return prev.status == 'waiting' &&
+             next.status == 'waiting' &&
+             !(uid in prev.memberUids) &&
+             prev.memberUids.size() < prev.maxPlayers &&
+             next.memberUids.size() == prev.memberUids.size() + 1 &&
+             uid in next.memberUids &&
+             next.memberUids.hasAll(prev.memberUids) &&
+             diffKeys.hasOnly(['memberUids', 'players', 'updatedAt']);
+    }
+
+    function isLeaveWaitingAction(prev, next, uid, diffKeys) {
+      return prev.status == 'waiting' &&
+             next.status == 'waiting' &&
+             uid != prev.hostUid &&
+             uid in prev.memberUids &&
+             !(uid in next.memberUids) &&
+             next.memberUids.size() == prev.memberUids.size() - 1 &&
+             prev.memberUids.hasAll(next.memberUids) &&
+             diffKeys.hasOnly(['memberUids', 'players', 'updatedAt']);
+    }
+
+    function isConfigureWaitingColorsAction(prev, next, uid, diffKeys) {
+      return prev.status == 'waiting' &&
+             next.status == 'waiting' &&
+             uid in prev.memberUids &&
+             next.memberUids == prev.memberUids &&
+             next.players.size() == prev.players.size() &&
+             (
+               (uid == prev.hostUid && diffKeys.hasOnly(['activeCorners', 'players', 'updatedAt'])) ||
+               (uid != prev.hostUid && diffKeys.hasOnly(['players', 'updatedAt']))
+             );
+    }
+
+    function isStartMatchAction(prev, next, uid, diffKeys) {
+      return prev.status == 'waiting' &&
+             next.status == 'playing' &&
+             uid == prev.hostUid &&
+             prev.memberUids.size() >= 2 &&
+             next.memberUids == prev.memberUids &&
+             next.moveCount == 0 &&
+             diffKeys.hasOnly(['status', 'players', 'activeCorners', 'boardState', 'currentTurnIndex', 'currentTurnUid', 'moveCount', 'updatedAt']);
+    }
+
+    function isSubmitMoveAction(prev, next, uid, diffKeys) {
+      return prev.status == 'playing' &&
+             uid == prev.currentTurnUid &&
+             uid in prev.memberUids &&
+             next.moveCount == prev.moveCount + 1 &&
+             'lastMove' in next &&
+             (
+               (next.status == 'playing' && !('winnerUid' in next) && !('winnerName' in next) && !('endReason' in next)) ||
+               (next.status == 'finished' && 'winnerUid' in next && next.winnerUid == uid && 'winnerName' in next && (!('endReason' in next) || next.endReason == 'normal'))
+             ) &&
+             diffKeys.hasOnly(['boardState', 'currentTurnIndex', 'currentTurnUid', 'moveCount', 'lastMove', 'status', 'winnerUid', 'winnerName', 'endReason', 'updatedAt']);
+    }
+
+    // Any seated member can surrender an active match at any time, awarding victory to an opponent and closing the room.
+    function isResignMatchAction(prev, next, uid, diffKeys) {
+      return prev.status == 'playing' &&
+             next.status == 'finished' &&
+             uid in prev.memberUids &&
+             next.memberUids == prev.memberUids &&
+             next.players == prev.players &&
+             next.boardState == prev.boardState &&
+             next.moveCount == prev.moveCount &&
+             'endReason' in next && next.endReason == 'resign' &&
+             'endedByUid' in next && next.endedByUid == uid &&
+             'endedByName' in next &&
+             'winnerUid' in next && next.winnerUid in prev.memberUids && next.winnerUid != uid &&
+             'winnerName' in next &&
+             diffKeys.hasOnly(['status', 'winnerUid', 'winnerName', 'endReason', 'endedByUid', 'endedByName', 'updatedAt']);
+    }
+
+    // The host can cleanly terminate and close an active match without declaring a winner.
+    function isTerminateMatchAction(prev, next, uid, diffKeys) {
+      return prev.status == 'playing' &&
+             next.status == 'finished' &&
+             uid == prev.hostUid &&
+             next.memberUids == prev.memberUids &&
+             next.players == prev.players &&
+             next.boardState == prev.boardState &&
+             next.moveCount == prev.moveCount &&
+             'endReason' in next && next.endReason == 'terminated' &&
+             'endedByUid' in next && next.endedByUid == uid &&
+             'endedByName' in next &&
+             !('winnerUid' in next) &&
+             !('winnerName' in next) &&
+             diffKeys.hasOnly(['status', 'endReason', 'endedByUid', 'endedByName', 'updatedAt']);
+    }
+
+    function isAllowedUpdateAction(prev, next, uid) {
+      let diffKeys = next.diff(prev).affectedKeys();
+      return (prev.status == 'waiting' && (
+               isJoinAction(prev, next, uid, diffKeys) ||
+               isLeaveWaitingAction(prev, next, uid, diffKeys) ||
+               isConfigureWaitingColorsAction(prev, next, uid, diffKeys) ||
+               isStartMatchAction(prev, next, uid, diffKeys)
+             )) ||
+             (prev.status == 'playing' && (
+               isSubmitMoveAction(prev, next, uid, diffKeys) ||
+               isResignMatchAction(prev, next, uid, diffKeys) ||
+               isTerminateMatchAction(prev, next, uid, diffKeys)
+             ));
+    }
+
+    match /online_rooms/{roomCode} {
+      allow get: if isSignedIn() &&
+                    isValidRoomCode(roomCode) &&
+                    (
+                      request.auth.uid in resource.data.memberUids ||
+                      (resource.data.status == 'waiting' && resource.data.memberUids.size() < resource.data.maxPlayers)
+                    );
+
+      allow list: if isSignedIn() &&
+                     request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidRoomCode(roomCode) &&
+                       isValidOnlineRoom(request.resource.data, roomCode) &&
+                       request.resource.data.hostUid == request.auth.uid &&
+                       request.resource.data.status == 'waiting' &&
+                       request.resource.data.memberUids.size() == 1 &&
+                       request.resource.data.currentTurnIndex == 0 &&
+                       request.resource.data.currentTurnUid == request.auth.uid &&
+                       request.resource.data.moveCount == 0 &&
+                       !('lastMove' in request.resource.data) &&
+                       !('winnerUid' in request.resource.data) &&
+                       !('winnerName' in request.resource.data) &&
+                       !('endReason' in request.resource.data) &&
+                       !('endedByUid' in request.resource.data) &&
+                       !('endedByName' in request.resource.data);
+
+      allow update: if isSignedIn() &&
+                       isValidRoomCode(roomCode) &&
+                       resource.data.status != 'finished' &&
+                       request.resource.data.roomCode == resource.data.roomCode &&
+                       request.resource.data.hostUid == resource.data.hostUid &&
+                       request.resource.data.maxPlayers == resource.data.maxPlayers &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       isAllowedUpdateAction(resource.data, request.resource.data, request.auth.uid) &&
+                       isValidOnlineRoom(request.resource.data, roomCode);
+
+      allow delete: if isSignedIn() &&
+                       isValidRoomCode(roomCode) &&
+                       request.auth.uid == resource.data.hostUid &&
+                       (resource.data.status == 'waiting' || resource.data.status == 'finished');
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+               'displayName', 'avatarId', 'boardTheme', 'pieceStyle', 'cpuDifficulty', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'displayName', 'avatarId', 'boardTheme', 'pieceStyle', 'cpuDifficulty',
+               'animationsEnabled', 'animationSpeed', 'soundEnabled', 'soundVolumePercent',
+               'updatedAt'
+             ]) &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 18 &&
+             data.avatarId in ['crown', 'star', 'flame', 'diamond', 'bolt', 'shield', 'moon', 'lotus', 'compass', 'paw'] &&
+             data.boardTheme in ['IMPERIAL_WALNUT', 'OBSIDIAN_JADE', 'ROYAL_MARBLE'] &&
+             data.pieceStyle in ['cat_eye', 'faceted_gem', 'royal_pawn', 'cosmic_orb'] &&
+             data.cpuDifficulty in ['easy', 'medium', 'hard'] &&
+             (!('animationsEnabled' in data) || data.animationsEnabled is bool) &&
+             (!('animationSpeed' in data) || data.animationSpeed in ['slow', 'normal', 'fast']) &&
+             (!('soundEnabled' in data) || data.soundEnabled is bool) &&
+             (!('soundVolumePercent' in data) || (data.soundVolumePercent is int && data.soundVolumePercent >= 0 && data.soundVolumePercent <= 100)) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && request.auth.uid == userId;
+      allow list: if false;
+      allow create, update: if isSignedIn() &&
+                               request.auth.uid == userId &&
+                               isValidUserProfile(request.resource.data);
+      allow delete: if false;
+    }
+  }
+}

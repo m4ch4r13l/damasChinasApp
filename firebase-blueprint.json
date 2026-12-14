@@ -1,0 +1,180 @@
+{
+  "entities": {
+    "OnlineRoom": {
+      "title": "OnlineRoom",
+      "description": "Real-time online Chinese Checkers match room supporting 2 to 6 authenticated players across different networks.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "description": "6-character uppercase alphanumeric room code matching the document ID."
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "Immutable Firebase Auth UID of the player who created the room."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "playing", "finished"],
+          "description": "Current lifecycle status of the online room."
+        },
+        "maxPlayers": {
+          "type": "integer",
+          "description": "Maximum number of players allowed in the room (2 to 6)."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list of authenticated participant UIDs (1 to 6)."
+        },
+        "players": {
+          "type": "array",
+          "description": "Bounded list of player maps ({uid, name, slot, cornerId, host}) participating in the match."
+        },
+        "activeCorners": {
+          "type": "array",
+          "description": "Optional list of active StarCorner IDs (2 to 6) representing the selected opposing color lines for the room."
+        },
+        "boardState": {
+          "type": "string",
+          "description": "Canonical 121-character star board notation (empty while waiting, or 121 chars of '.' and '0'..'5' matching sorted axial holes)."
+        },
+        "currentTurnIndex": {
+          "type": "integer",
+          "description": "Index into the players array indicating whose turn it currently is."
+        },
+        "currentTurnUid": {
+          "type": "string",
+          "description": "Denormalized Firebase Auth UID of the player whose turn is currently active."
+        },
+        "moveCount": {
+          "type": "integer",
+          "description": "Monotonically increasing count of moves made in the match."
+        },
+        "lastMove": {
+          "type": "object",
+          "description": "Optional map describing the latest move ({fromQ, fromR, toQ, toR, playerSlot, path})."
+        },
+        "winnerUid": {
+          "type": "string",
+          "description": "Optional Firebase Auth UID of the winning player once status reaches finished."
+        },
+        "winnerName": {
+          "type": "string",
+          "description": "Optional display name of the winning player once status reaches finished."
+        },
+        "endReason": {
+          "type": "string",
+          "enum": ["normal", "resign", "terminated"],
+          "description": "Optional reason explaining how the match finished (normal win, surrender/resign, or host-terminated)."
+        },
+        "endedByUid": {
+          "type": "string",
+          "description": "Optional Firebase Auth UID of the player who resigned or terminated the match."
+        },
+        "endedByName": {
+          "type": "string",
+          "description": "Optional display name of the player who resigned or terminated the match."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the room was created (submitted via FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest update (submitted via FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "roomCode",
+        "hostUid",
+        "status",
+        "maxPlayers",
+        "memberUids",
+        "players",
+        "boardState",
+        "currentTurnIndex",
+        "currentTurnUid",
+        "moveCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Per-user saved player profile and visual customization (avatar, board theme, piece style, and CPU difficulty).",
+      "type": "object",
+      "properties": {
+        "displayName": {
+          "type": "string",
+          "description": "Player display name (1 to 18 characters)."
+        },
+        "avatarId": {
+          "type": "string",
+          "enum": ["crown", "star", "flame", "diamond", "bolt", "shield", "moon", "lotus", "compass", "paw"],
+          "description": "Selected player emblem avatar ID."
+        },
+        "boardTheme": {
+          "type": "string",
+          "enum": ["IMPERIAL_WALNUT", "OBSIDIAN_JADE", "ROYAL_MARBLE"],
+          "description": "Saved board material theme."
+        },
+        "pieceStyle": {
+          "type": "string",
+          "enum": ["cat_eye", "faceted_gem", "royal_pawn", "cosmic_orb"],
+          "description": "Saved playing piece visual style."
+        },
+        "cpuDifficulty": {
+          "type": "string",
+          "enum": ["easy", "medium", "hard"],
+          "description": "Saved default CPU difficulty."
+        },
+        "animationsEnabled": {
+          "type": "boolean",
+          "description": "Whether hop-by-hop piece movement animations are enabled."
+        },
+        "animationSpeed": {
+          "type": "string",
+          "enum": ["slow", "normal", "fast"],
+          "description": "Configured piece animation speed."
+        },
+        "soundEnabled": {
+          "type": "boolean",
+          "description": "Whether game sound effects are enabled."
+        },
+        "soundVolumePercent": {
+          "type": "integer",
+          "description": "Sound effects volume percentage (0 to 100)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last profile save."
+        }
+      },
+      "required": [
+        "displayName",
+        "avatarId",
+        "boardTheme",
+        "pieceStyle",
+        "cpuDifficulty",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/online_rooms/{roomCode}": {
+      "schema": {
+        "$ref": "#/entities/OnlineRoom"
+      },
+      "description": "Real-time online Chinese Checkers rooms keyed by 6-character uppercase room code."
+    },
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private owner-scoped profile and customization preferences synced with the user's Google account."
+    }
+  }
+}

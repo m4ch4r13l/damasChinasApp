@@ -1,0 +1,121 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun RulesDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Text(
+                text = "Cómo jugar Damas Chinas",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                RuleRow(
+                    icon = Icons.Rounded.EmojiEvents,
+                    title = "Objetivo",
+                    body = "Sé el primero en cruzar el tablero y llevar tus 10 canicas hasta la punta opuesta de la estrella."
+                )
+                RuleRow(
+                    icon = Icons.Rounded.TouchApp,
+                    title = "Movimientos y saltos en cadena",
+                    body = "En tu turno puedes mover una canica 1 casilla adyacente libre, o saltar sobre cualquier canica (propia o rival) encadenando tantos saltos seguidos como puedas en un mismo turno. Las canicas nunca se comen."
+                )
+                RuleRow(
+                    icon = Icons.Rounded.Public,
+                    title = "Multijugador Online (otra red)",
+                    body = "Inicia sesión con Google, crea una sala online y comparte el código de 6 caracteres. Hasta 6 amigos pueden jugar en tiempo real desde cualquier Wi-Fi o datos móviles."
+                )
+                RuleRow(
+                    icon = Icons.Rounded.Hub,
+                    title = "Servidor en tu celular (Wi-Fi / Zona Wi-Fi)",
+                    body = "Un jugador toca 'Iniciar servidor aquí'. Los demás se unen con 1 toque desde la lista automática o ingresando la IP. Sin router, usa Zona Wi-Fi (Hotspot)."
+                )
+                RuleRow(
+                    icon = Icons.Rounded.Bluetooth,
+                    title = "Multijugador Bluetooth",
+                    body = "Ideal para jugar sin Wi-Fi. El anfitrión crea la sala y toca 'Hacer visible'; el invitado selecciona el dispositivo y se une al instante."
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("rules_close_button")
+            ) {
+                Text("Entendido", color = MaterialTheme.colorScheme.primary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun RuleRow(
+    icon: ImageVector,
+    title: String,
+    body: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .size(22.dp)
+        )
+        Column {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}

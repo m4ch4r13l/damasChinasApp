@@ -1,0 +1,472 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.WifiTethering
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.game.ColorAxis
+import com.example.game.StarCorner
+import com.example.ui.components.ArtisanalPanel
+import com.example.ui.components.LobbyPlayersCard
+import com.example.ui.components.ScreenTopHeader
+import com.example.ui.components.SegmentedModeToggle
+import com.example.ui.components.StarColorSelectorPanel
+import com.example.ui.theme.BrassGold
+import com.example.ui.theme.BrassGoldBright
+import com.example.ui.theme.EspressoDark
+import com.example.ui.theme.SageEmerald
+import com.example.viewmodel.DamasUiState
+
+@Composable
+fun WifiLobbyScreen(
+    state: DamasUiState,
+    onSelectTab: (isHost: Boolean) -> Unit,
+    onStartServer: () -> Unit,
+    onStopServer: () -> Unit,
+    onRefreshDiscovery: () -> Unit,
+    onManualIpChange: (String) -> Unit,
+    onManualPortChange: (String) -> Unit,
+    onConnectToRoom: (ip: String, port: Int) -> Unit,
+    onSelectLobbyAxis: (ColorAxis) -> Unit,
+    onSelectLobbyTriangleFor3: (Boolean) -> Unit,
+    onSelectLobbyCorner: (StarCorner) -> Unit,
+    onStartMatch: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BackHandler(onBack = onBack)
+    val clipboard = LocalClipboardManager.current
+
+    val myCorner = state.lobbyPlayers.firstOrNull { it.slot == state.localSlot }?.corner
+        ?: state.lobbyActiveCorners.firstOrNull()
+        ?: StarCorner.BOTTOM
+    val seatLabels = state.lobbyPlayers.associate { it.corner to it.name }
+
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 600.dp)
+                .fillMaxSize()
+        ) {
+            ScreenTopHeader(
+                title = "Wi-Fi Local",
+                subtitle = "Misma red o Zona Wi-Fi (Hotspot)",
+                onBack = onBack
+            )
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                SegmentedModeToggle(
+                    leftLabel = "Crear servidor",
+                    rightLabel = "Unirse",
+                    isLeftSelected = state.wifiTabIsHost,
+                    onSelectLeft = { onSelectTab(true) },
+                    onSelectRight = { onSelectTab(false) }
+                )
+
+                if (state.wifiTabIsHost) {
+                    ArtisanalPanel(highlighted = state.wifiServerRunning, contentPadding = 18.dp) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        (if (state.wifiServerRunning) SageEmerald else BrassGold).copy(alpha = 0.16f)
+                                    )
+                                    .border(
+                                        1.dp,
+                                        (if (state.wifiServerRunning) SageEmerald else BrassGold).copy(alpha = 0.4f),
+                                        RoundedCornerShape(12.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WifiTethering,
+                                    contentDescription = null,
+                                    tint = if (state.wifiServerRunning) SageEmerald else BrassGoldBright,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (state.wifiServerRunning) "Servidor activo"
+                                    else "Servidor en tu celular",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (state.wifiServerRunning) "Visible en la red local"
+                                    else "Hasta 5 jugadores por Wi-Fi o Hotspot",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        if (state.wifiServerRunning) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color(0xFF140D0A),
+                                border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.35f))
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "DIRECCIÓN IP Y PUERTO",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = BrassGold
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = "${state.wifiServerIp} : ${state.wifiServerPort}",
+                                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = BrassGoldBright
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(state.wifiServerIp))
+                                        },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("copy_ip_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ContentCopy,
+                                            contentDescription = stringResource(R.string.cd_copy_ip),
+                                            tint = BrassGoldBright
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            OutlinedButton(
+                                onClick = onStopServer,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("stop_wifi_server_button")
+                            ) {
+                                Icon(Icons.Rounded.StopCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Detener servidor", style = MaterialTheme.typography.titleSmall)
+                            }
+                        } else {
+                            Button(
+                                onClick = onStartServer,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = BrassGold,
+                                    contentColor = EspressoDark
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .testTag("start_wifi_server_button")
+                            ) {
+                                Icon(Icons.Rounded.Hub, contentDescription = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.btn_host_wifi),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                )
+                            }
+                        }
+                    }
+
+                    if (state.wifiServerRunning) {
+                        StarColorSelectorPanel(
+                            playerCount = state.lobbyPlayers.size.coerceAtLeast(2),
+                            activeCorners = state.lobbyActiveCorners,
+                            myCorner = myCorner,
+                            seatLabels = seatLabels,
+                            canChangeLines = true,
+                            onSelectAxis = onSelectLobbyAxis,
+                            onSelectTriangleFor3 = onSelectLobbyTriangleFor3,
+                            onSelectCorner = onSelectLobbyCorner
+                        )
+                        LobbyPlayersCard(
+                            players = state.lobbyPlayers,
+                            localSlot = state.localSlot
+                        )
+                    }
+                } else {
+                    if (state.wifiClientConnected) {
+                        StarColorSelectorPanel(
+                            playerCount = state.lobbyPlayers.size.coerceAtLeast(2),
+                            activeCorners = state.lobbyActiveCorners,
+                            myCorner = myCorner,
+                            seatLabels = seatLabels,
+                            canChangeLines = false,
+                            onSelectCorner = onSelectLobbyCorner
+                        )
+                        LobbyPlayersCard(
+                            players = state.lobbyPlayers,
+                            localSlot = state.localSlot
+                        )
+                        ArtisanalPanel(contentPadding = 14.dp) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.5.dp,
+                                    color = BrassGoldBright
+                                )
+                                Text(
+                                    text = "Conectado. Esperando al anfitrión...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    } else {
+                        ArtisanalPanel(contentPadding = 16.dp) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Salas cercanas",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = onRefreshDiscovery,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("refresh_wifi_rooms_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "Buscar salas",
+                                        tint = BrassGoldBright
+                                    )
+                                }
+                            }
+
+                            if (state.wifiDiscoveredRooms.isEmpty()) {
+                                Text(
+                                    text = "Buscando servidores en tu Wi-Fi... Si usas Hotspot, escribe la IP abajo.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    state.wifiDiscoveredRooms.forEach { room ->
+                                        val shape = RoundedCornerShape(14.dp)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(shape)
+                                                .background(Color(0xFF1A110C))
+                                                .border(1.dp, BrassGold.copy(alpha = 0.25f), shape)
+                                                .clickable(enabled = !state.wifiConnecting) {
+                                                    onConnectToRoom(room.hostAddress, room.port)
+                                                }
+                                                .testTag("discovered_room_${room.hostAddress}")
+                                                .padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Wifi,
+                                                contentDescription = null,
+                                                tint = BrassGoldBright
+                                            )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Mesa de ${room.serviceName}",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = "${room.hostAddress}:${room.port}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Text(
+                                                text = "Unirse",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = BrassGoldBright
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        ArtisanalPanel(contentPadding = 16.dp) {
+                            Text(
+                                text = "Conexión directa por IP",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = state.wifiManualIp,
+                                    onValueChange = onManualIpChange,
+                                    label = { Text("IP del anfitrión") },
+                                    placeholder = { Text("192.168.43.1") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(2f)
+                                        .testTag("wifi_manual_ip_input")
+                                )
+                                OutlinedTextField(
+                                    value = state.wifiManualPort,
+                                    onValueChange = onManualPortChange,
+                                    label = { Text("Puerto") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("wifi_manual_port_input")
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Button(
+                                onClick = {
+                                    val p = state.wifiManualPort.toIntOrNull() ?: 45678
+                                    onConnectToRoom(state.wifiManualIp, p)
+                                },
+                                enabled = !state.wifiConnecting && state.wifiManualIp.isNotBlank(),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = BrassGold,
+                                    contentColor = EspressoDark
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .testTag("wifi_connect_button")
+                            ) {
+                                if (state.wifiConnecting) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.5.dp,
+                                        color = EspressoDark
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text("Conectando...", style = MaterialTheme.typography.titleMedium)
+                                } else {
+                                    Text(
+                                        text = "Conectar al servidor",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (state.wifiTabIsHost && state.wifiServerRunning) {
+                Button(
+                    onClick = onStartMatch,
+                    enabled = state.lobbyPlayers.size >= 2,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = BrassGold,
+                        contentColor = EspressoDark
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 14.dp)
+                        .height(54.dp)
+                        .testTag("wifi_start_match_button")
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (state.lobbyPlayers.size >= 2)
+                            "Iniciar partida (${state.lobbyPlayers.size} jugadores)"
+                        else "Esperando al menos 1 jugador...",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+            }
+        }
+    }
+}

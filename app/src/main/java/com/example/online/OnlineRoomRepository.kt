@@ -1,0 +1,590 @@
+package com.example.online
+
+import android.content.Context
+import com.example.R
+import com.example.game.BoardColorConfig
+import com.example.game.ChineseCheckersEngine
+import com.example.game.ColorAxis
+import com.example.game.GameMove
+import com.example.game.GameState
+import com.example.game.StarCorner
+import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+import kotlin.random.Random
+
+class OnlineRoomRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    constructor(context: Context) : this(
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+    )
+
+    companion object {
+        const val COLLECTION_ONLINE_ROOMS = "online_rooms"
+        private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    }
+
+    private fun requireUserId(): String {
+        return auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Debes iniciar sesión con Google para jugar online.")
+    }
+
+    /**
+     * Observes all online rooms where [userId] is a member (matches allow list rule 1:1).
+     */
+    fun observeMyRooms(userId: String): Flow<List<OnlineRoom>> = flow {
+        require(userId.isNotBlank()) { "userId must not be blank" }
+        emitAll(
+            db.collection(COLLECTION_ONLINE_ROOMS)
+                .whereArrayContains("memberUids", userId)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        OnlineRoom::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == userId) {
+                        handleFirestoreError(toLog, OperationType.LIST, COLLECTION_ONLINE_ROOMS)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    /**
+     * Real-time listener for a single room document by 6-char [roomCode].
+     */
+    fun observeRoom(roomCode: String): Flow<OnlineRoom?> = flow {
+        val uid = requireUserId()
+        val normalized = normalizeCode(roomCode)
+        val path = "$COLLECTION_ONLINE_ROOMS/$normalized"
+        emitAll(
+            db.collection(COLLECTION_ONLINE_ROOMS)
+                .document(normalized)
+                .snapshots()
+                .map { snapshot ->
+                    if (!snapshot.exists()) null
+                    else snapshot.toObject(
+                        OnlineRoom::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(toLog, OperationType.GET, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun createRoom(
+        playerName: String,
+        colorConfig: BoardColorConfig,
+        avatarId: String = ""
+    ): Result<String> {
+        val code = generateRoomCode()
+        val path = "$COLLECTION_ONLINE_ROOMS/$code"
+        return try {
+            val uid = requireUserId()
+            val safeMax = colorConfig.playerCount.coerceIn(2, 6).toLong()
+            val safeName = playerName.trim().take(18).ifBlank { "Anfitrión" }
+            val activeCorners = colorConfig.activeCornersClockwise()
+            val hostCorner = colorConfig.effectivePreferredCorner()
+            val hostRecord = OnlinePlayerRecord(
+                uid = uid,
+                name = safeName,
+                slot = 0L,
+                cornerId = hostCorner.id.toLong(),
+                host = true,
+                avatarId = avatarId
+            )
+            val payload = mapOf(
+                "roomCode" to code,
+                "hostUid" to uid,
+                "status" to OnlineRoomStatus.WAITING.wireValue,
+                "maxPlayers" to safeMax,
+                "memberUids" to listOf(uid),
+                "players" to listOf(hostRecord.toFirestoreMap()),
+                "activeCorners" to activeCorners.map { it.id.toLong() },
+                "boardState" to "",
+                "currentTurnIndex" to 0L,
+                "currentTurnUid" to uid,
+                "moveCount" to 0L,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection(COLLECTION_ONLINE_ROOMS).document(code).set(payload).await()
+            Result.success(code)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun joinRoom(
+        roomCode: String,
+        playerName: String,
+        avatarId: String = ""
+    ): Result<String> {
+        val code = normalizeCode(roomCode)
+        val path = "$COLLECTION_ONLINE_ROOMS/$code"
+        return try {
+            val uid = requireUserId()
+            require(code.length == 6 && code.all { it in 'A'..'Z' || it in '0'..'9' }) {
+                "El código debe tener 6 letras o números."
+            }
+            val docRef = db.collection(COLLECTION_ONLINE_ROOMS).document(code)
+            val snapshot = docRef.get().await()
+            if (!snapshot.exists()) {
+                return Result.failure(IllegalArgumentException("No existe una sala con el código $code."))
+            }
+            val room = snapshot.toObject(
+                OnlineRoom::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ) ?: return Result.failure(IllegalStateException("Datos de sala inválidos."))
+
+            // Already a member -> re-enter directly
+            if (uid in room.memberUids) {
+                return Result.success(code)
+            }
+            if (room.parsedStatus != OnlineRoomStatus.WAITING) {
+                return Result.failure(IllegalStateException("Esta partida ya comenzó o terminó."))
+            }
+            if (room.memberUids.size >= room.maxPlayers.toInt()) {
+                return Result.failure(IllegalStateException("La sala está llena (${room.maxPlayers} jugadores)."))
+            }
+
+            val safeName = playerName.trim().take(18).ifBlank { "Jugador ${room.memberUids.size + 1}" }
+            val updatedUids = room.memberUids + uid
+            val existingPlayers = room.parsedPlayers
+            val activeCorners = room.parsedActiveCorners
+            val usedCorners = existingPlayers.map { StarCorner.fromId(it.cornerId.toInt()) }.toSet()
+            val nextFreeCorner = activeCorners.firstOrNull { it !in usedCorners }
+                ?: StarCorner.entries.first { it !in usedCorners }
+
+            val updatedPlayers = (existingPlayers + OnlinePlayerRecord(
+                uid = uid,
+                name = safeName,
+                slot = existingPlayers.size.toLong(),
+                cornerId = nextFreeCorner.id.toLong(),
+                host = false,
+                avatarId = avatarId
+            )).mapIndexed { idx, rec -> rec.copy(slot = idx.toLong()) }
+
+            docRef.update(
+                mapOf(
+                    "memberUids" to updatedUids,
+                    "players" to updatedPlayers.map { it.toFirestoreMap() },
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(code)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Allows the host to change active color lines (2p / 4p / 3p) while in the waiting room.
+     */
+    suspend fun updateWaitingColorLines(room: OnlineRoom, nextConfig: BoardColorConfig): Result<Unit> {
+        val code = room.roomCode
+        val path = "$COLLECTION_ONLINE_ROOMS/$code"
+        return try {
+            val uid = requireUserId()
+            check(room.parsedStatus == OnlineRoomStatus.WAITING) { "La partida ya comenzó." }
+            check(room.hostUid == uid) { "Solo el anfitrión puede cambiar las líneas de colores." }
+
+            val activeCorners = nextConfig.withPlayerCount(room.maxPlayers.toInt()).activeCornersClockwise()
+            val reconciled = reconcilePlayersOnCorners(room.parsedPlayers, activeCorners)
+
+            db.collection(COLLECTION_ONLINE_ROOMS).document(code).update(
+                mapOf(
+                    "activeCorners" to activeCorners.map { it.id.toLong() },
+                    "players" to reconciled.map { it.toFirestoreMap() },
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Allows a seated member in a waiting room to select their preferred color corner.
+     * - If the corner is free on the active lines, moves the player there.
+     * - If occupied and the requester is the host (or it's a 2-player room), swaps seats cleanly.
+     * - If the host taps a corner outside the current lines, activates that line seamlessly.
+     */
+    suspend fun selectWaitingCorner(room: OnlineRoom, targetCorner: StarCorner): Result<Unit> {
+        val code = room.roomCode
+        val path = "$COLLECTION_ONLINE_ROOMS/$code"
+        return try {
+            val uid = requireUserId()
+            check(room.parsedStatus == OnlineRoomStatus.WAITING) { "La partida ya comenzó." }
+            check(uid in room.memberUids) { "No perteneces a esta sala." }
+
+            val isHost = room.hostUid == uid
+            var activeCorners = room.parsedActiveCorners
+            val players = room.parsedPlayers.toMutableList()
+            val myIndex = players.indexOfFirst { it.uid == uid }
+            if (myIndex < 0) return Result.success(Unit)
+
+            var activeCornersChanged = false
+            if (targetCorner !in activeCorners) {
+                if (!isHost) {
+                    return Result.failure(IllegalStateException("Ese color no está en las líneas activas de esta sala."))
+                }
+                val currentConfig = BoardColorConfig.fromActiveCorners(
+                    activeCorners = activeCorners,
+                    preferred = StarCorner.fromId(players[myIndex].cornerId.toInt())
+                ).withPlayerCount(room.maxPlayers.toInt())
+                val updatedConfig = currentConfig.selectCorner(targetCorner)
+                activeCorners = updatedConfig.activeCornersClockwise()
+                activeCornersChanged = true
+            }
+
+            val reconciled = reconcilePlayersOnCorners(players, activeCorners).toMutableList()
+            val myRecIdx = reconciled.indexOfFirst { it.uid == uid }
+            val myCurrentCorner = StarCorner.fromId(reconciled[myRecIdx].cornerId.toInt())
+
+            if (myCurrentCorner != targetCorner) {
+                val occupantIdx = reconciled.indexOfFirst { it.cornerId.toInt() == targetCorner.id }
+                if (occupantIdx < 0) {
+                    reconciled[myRecIdx] = reconciled[myRecIdx].copy(cornerId = targetCorner.id.toLong())
+                } else if (isHost || room.maxPlayers == 2L) {
+                    reconciled[occupantIdx] = reconciled[occupantIdx].copy(cornerId = myCurrentCorner.id.toLong())
+                    reconciled[myRecIdx] = reconciled[myRecIdx].copy(cornerId = targetCorner.id.toLong())
+                } else {
+                    return Result.failure(IllegalStateException("Ese color ya está ocupado por ${reconciled[occupantIdx].name}."))
+                }
+            }
+
+            val payload = mutableMapOf<String, Any>(
+                "players" to reconciled.map { it.toFirestoreMap() },
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (isHost && activeCornersChanged) {
+                payload["activeCorners"] = activeCorners.map { it.id.toLong() }
+            }
+
+            db.collection(COLLECTION_ONLINE_ROOMS).document(code).update(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun leaveWaitingRoom(room: OnlineRoom): Result<Unit> {
+        val code = room.roomCode
+        val path = "$COLLECTION_ONLINE_ROOMS/$code"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection(COLLECTION_ONLINE_ROOMS).document(code)
+            if (room.parsedStatus != OnlineRoomStatus.WAITING) {
+                return Result.success(Unit)
+            }
+            if (room.hostUid == uid) {
+                docRef.delete().await()
+            } else if (uid in room.memberUids) {
+                val remainingUids = room.memberUids.filter { it != uid }
+                val remainingPlayers = room.parsedPlayers
+                    .filter { it.uid != uid }
+                    .mapIndexed { idx, rec -> rec.copy(slot = idx.toLong()) }
+                docRef.update(
+                    mapOf(
+                        "memberUids" to remainingUids,
+                        "players" to remainingPlayers.map { it.toFirestoreMap() },
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun startMatch(room: OnlineRoom): Result<Unit> {
+        val code = room.roomCode
+        val path = "$COLLECTION_ONLINE_ROOMS/$code"
+        return try {
+            val uid = requireUserId()
+            check(room.hostUid == uid) { "Solo el anfitrión puede iniciar la partida." }
+            check(room.parsedStatus == OnlineRoomStatus.WAITING) { "La sala ya fue iniciada." }
+            val currentPlayers = room.parsedPlayers
+            require(currentPlayers.size >= 2) { "Se necesitan al menos 2 jugadores para empezar." }
+
+            // If fewer players joined than maxPlayers, build a balanced activeCorner set honoring the host's corner
+            val hostCorner = StarCorner.fromId(
+                currentPlayers.firstOrNull { it.uid == room.hostUid }?.cornerId?.toInt() ?: 0
+            )
+            val finalCorners = if (currentPlayers.size == room.parsedActiveCorners.size) {
+                room.parsedActiveCorners
+            } else {
+                BoardColorConfig(
+                    playerCount = currentPlayers.size,
+                    selectedAxes = listOf(ColorAxis.forCorner(hostCorner)),
+                    preferredCorner = hostCorner
+                ).withPlayerCount(currentPlayers.size).activeCornersClockwise()
+            }
+
+            val reconciled = reconcilePlayersOnCorners(currentPlayers, finalCorners)
+            val hostId = reconciled.firstOrNull { it.uid == room.hostUid }?.cornerId?.toInt() ?: 0
+            val orderedClockwise = reconciled
+                .sortedBy { ((it.cornerId.toInt() - hostId) + 6) % 6 }
+                .mapIndexed { idx, rec -> rec.copy(slot = idx.toLong()) }
+
+            val initialState = ChineseCheckersEngine.createInitialState(orderedClockwise.map { it.toPlayerInfo() })
+            val encodedBoard = ChineseCheckersEngine.encodeBoardState(initialState.board)
+
+            db.collection(COLLECTION_ONLINE_ROOMS).document(code).update(
+                mapOf(
+                    "status" to OnlineRoomStatus.PLAYING.wireValue,
+                    "players" to orderedClockwise.map { it.toFirestoreMap() },
+                    "activeCorners" to finalCorners.map { it.id.toLong() },
+                    "boardState" to encodedBoard,
+                    "currentTurnIndex" to 0L,
+                    "currentTurnUid" to orderedClockwise.first().uid,
+                    "moveCount" to 0L,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitMove(
+        room: OnlineRoom,
+        nextState: GameState,
+        move: GameMove
+    ): Result<Unit> {
+        val code = room.roomCode
+        val path = "$COLLECTION_ONLINE_ROOMS/$code"
+        return try {
+            val uid = requireUserId()
+            check(room.parsedStatus == OnlineRoomStatus.PLAYING) { "La partida no está activa." }
+            check(room.currentTurnUid == uid) { "No es tu turno." }
+
+            val records = room.parsedPlayers
+            val nextTurnIdx = nextState.currentTurnIndex.coerceIn(0, records.lastIndex)
+            val nextTurnUid = records[nextTurnIdx].uid
+            val encodedBoard = ChineseCheckersEngine.encodeBoardState(nextState.board)
+            val lastMoveMap = mapOf(
+                "fromQ" to move.from.q.toLong(),
+                "fromR" to move.from.r.toLong(),
+                "toQ" to move.to.q.toLong(),
+                "toR" to move.to.r.toLong(),
+                "playerSlot" to move.playerSlot.toLong(),
+                "path" to move.path.take(30).map { "${it.q},${it.r}" }
+            )
+
+            val updatePayload = mutableMapOf<String, Any>(
+                "boardState" to encodedBoard,
+                "currentTurnIndex" to nextTurnIdx.toLong(),
+                "currentTurnUid" to nextTurnUid,
+                "moveCount" to nextState.moveCount.toLong(),
+                "lastMove" to lastMoveMap,
+                "status" to if (nextState.winner != null) OnlineRoomStatus.FINISHED.wireValue else OnlineRoomStatus.PLAYING.wireValue,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val winner = nextState.winner
+            if (winner != null) {
+                updatePayload["winnerUid"] = uid
+                updatePayload["winnerName"] = winner.name.take(30).ifBlank { "Ganador" }
+                updatePayload["endReason"] = "normal"
+            }
+
+            db.collection(COLLECTION_ONLINE_ROOMS).document(code).update(updatePayload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Resigns an active match on behalf of the current signed-in member.
+     * Awards victory to the opponent (or leading opponent in 3-6p matches) and closes the room.
+     */
+    suspend fun resignMatch(room: OnlineRoom): Result<Unit> {
+        val code = room.roomCode
+        val path = "$COLLECTION_ONLINE_ROOMS/$code"
+        return try {
+            val uid = requireUserId()
+            check(room.parsedStatus == OnlineRoomStatus.PLAYING) { "La partida ya terminó." }
+            check(uid in room.memberUids) { "No perteneces a esta sala." }
+
+            val records = room.parsedPlayers
+            val me = records.firstOrNull { it.uid == uid }
+                ?: return Result.failure(IllegalStateException("No se encontró tu jugador en la sala."))
+            val opponents = records.filter { it.uid != uid }
+            if (opponents.isEmpty()) {
+                return Result.failure(IllegalStateException("No hay rival disponible para declarar ganador."))
+            }
+
+            val gameState = room.toGameState()
+            val winnerRecord = if (opponents.size == 1 || gameState == null) {
+                opponents.first()
+            } else {
+                opponents.maxByOrNull { opp ->
+                    ChineseCheckersEngine.progressCount(gameState, StarCorner.fromId(opp.cornerId.toInt()))
+                } ?: opponents.first()
+            }
+
+            val payload = mapOf(
+                "status" to OnlineRoomStatus.FINISHED.wireValue,
+                "winnerUid" to winnerRecord.uid,
+                "winnerName" to winnerRecord.name.take(30).ifBlank { "Ganador" },
+                "endReason" to "resign",
+                "endedByUid" to uid,
+                "endedByName" to me.name.take(30).ifBlank { "Jugador" },
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection(COLLECTION_ONLINE_ROOMS).document(code).update(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Allows the host to terminate and close an active match cleanly without declaring a winner.
+     */
+    suspend fun terminateMatch(room: OnlineRoom): Result<Unit> {
+        val code = room.roomCode
+        val path = "$COLLECTION_ONLINE_ROOMS/$code"
+        return try {
+            val uid = requireUserId()
+            check(room.parsedStatus == OnlineRoomStatus.PLAYING) { "La partida ya terminó." }
+            check(room.hostUid == uid) { "Solo el anfitrión puede finalizar la sala sin ganador." }
+
+            val me = room.parsedPlayers.firstOrNull { it.uid == uid }
+            val hostName = me?.name?.take(30)?.ifBlank { "Anfitrión" } ?: "Anfitrión"
+
+            val payload = mapOf(
+                "status" to OnlineRoomStatus.FINISHED.wireValue,
+                "endReason" to "terminated",
+                "endedByUid" to uid,
+                "endedByName" to hostName,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection(COLLECTION_ONLINE_ROOMS).document(code).update(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Allows the host to delete a waiting or finished room so closed rooms can be cleared from the list.
+     */
+    suspend fun deleteRoom(room: OnlineRoom): Result<Unit> {
+        val code = room.roomCode
+        val path = "$COLLECTION_ONLINE_ROOMS/$code"
+        return try {
+            val uid = requireUserId()
+            check(room.hostUid == uid) { "Solo el anfitrión puede eliminar esta sala." }
+            check(room.parsedStatus != OnlineRoomStatus.PLAYING) {
+                "Primero finaliza o ríndete en la partida antes de borrar la sala."
+            }
+            db.collection(COLLECTION_ONLINE_ROOMS).document(code).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    private fun reconcilePlayersOnCorners(
+        records: List<OnlinePlayerRecord>,
+        activeCorners: List<StarCorner>
+    ): List<OnlinePlayerRecord> {
+        val used = mutableSetOf<StarCorner>()
+        val kept = records.map { rec ->
+            val current = StarCorner.fromId(rec.cornerId.toInt())
+            if (current in activeCorners && used.add(current)) {
+                rec to current
+            } else {
+                rec to null
+            }
+        }
+        val free = activeCorners.filter { it !in used }.toMutableList()
+        return kept.mapIndexed { idx, (rec, assigned) ->
+            val finalCorner = assigned ?: free.removeFirstOrNull() ?: activeCorners[idx % activeCorners.size]
+            rec.copy(
+                slot = idx.toLong(),
+                cornerId = finalCorner.id.toLong()
+            )
+        }
+    }
+
+    private fun normalizeCode(raw: String): String =
+        raw.trim().uppercase().filter { it in 'A'..'Z' || it in '0'..'9' }.take(6)
+
+    private fun generateRoomCode(): String = buildString(6) {
+        repeat(6) {
+            append(CODE_ALPHABET[Random.nextInt(CODE_ALPHABET.length)])
+        }
+    }
+}

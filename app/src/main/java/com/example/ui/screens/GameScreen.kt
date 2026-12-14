@@ -1,0 +1,691 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.fadeOut
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ExitToApp
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.example.game.AnimationSpeed
+import com.example.game.HexCoord
+import com.example.game.PieceStyle
+import com.example.ui.components.BoardThemePickerBar
+import com.example.ui.components.BoardVisualTheme
+import com.example.ui.components.ChineseCheckersBoardCanvas
+import com.example.ui.components.GameTopActionBar
+import com.example.ui.components.MarbleDot
+import com.example.ui.components.PlayersProgressStrip
+import com.example.ui.components.TurnStatusDock
+import com.example.ui.components.marblePalette
+import com.example.ui.theme.BrassGold
+import com.example.ui.theme.BrassGoldBright
+import com.example.ui.theme.EspressoDark
+import com.example.viewmodel.DamasUiState
+import com.example.viewmodel.SessionMode
+
+@Composable
+fun GameScreen(
+    state: DamasUiState,
+    onHoleTapped: (HexCoord) -> Unit,
+    onRotateBoard: () -> Unit,
+    onUndoMove: () -> Unit,
+    onOpenRules: () -> Unit,
+    onRematch: () -> Unit,
+    onExitToHome: () -> Unit,
+    modifier: Modifier = Modifier,
+    roomCodeBadge: String? = null,
+    onSurrenderMatch: () -> Unit = {},
+    onTerminateMatch: () -> Unit = {},
+    boardTheme: BoardVisualTheme = state.boardTheme,
+    pieceStyle: PieceStyle = state.pieceStyle,
+    animationsEnabled: Boolean = state.animationsEnabled,
+    animationSpeed: AnimationSpeed = state.animationSpeed,
+    soundEnabled: Boolean = state.soundEnabled,
+    onSelectBoardTheme: (BoardVisualTheme) -> Unit = {},
+    onSelectPieceStyle: (PieceStyle) -> Unit = {},
+    onToggleSound: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onHopLanded: (Int) -> Unit = {},
+    onAnimationFinished: (Int) -> Unit = {}
+) {
+    val game = state.gameState ?: return
+    val isMatchOver = game.winner != null || state.matchEndedWithoutWinner
+    val isMultiplayer = state.sessionMode != SessionMode.LOCAL
+
+    var showMatchOptionsDialog by remember { mutableStateOf(false) }
+    var showThemePicker by remember { mutableStateOf(false) }
+    var isInspectingFinalBoard by remember(isMatchOver) { mutableStateOf(false) }
+
+    val activeAccent by animateColorAsState(
+        targetValue = (game.winner ?: game.currentPlayer).corner.marblePalette().primary,
+        animationSpec = tween(durationMillis = 650),
+        label = "ambient_turn_glow"
+    )
+    val ambientWashColor by animateColorAsState(
+        targetValue = boardTheme.plinthBottom,
+        animationSpec = tween(durationMillis = 450),
+        label = "ambient_theme_wash"
+    )
+
+    BackHandler {
+        when {
+            isMatchOver && isInspectingFinalBoard -> isInspectingFinalBoard = false
+            isMatchOver -> onExitToHome()
+            else -> showMatchOptionsDialog = true
+        }
+    }
+
+    val isMyTurn = when {
+        isMatchOver -> false
+        game.currentPlayer.isBot -> false
+        state.sessionMode == SessionMode.LOCAL -> true
+        else -> game.currentPlayer.slot == state.localSlot
+    }
+    val isPreviewOnly = !isMyTurn && state.selectedHole != null
+    val showVictoryOverlay = isMatchOver && !isInspectingFinalBoard && state.animatingMarble == null
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .drawBehind {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            activeAccent.copy(alpha = 0.22f),
+                            ambientWashColor.copy(alpha = 0.55f),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.5f, size.height * 0.52f),
+                        radius = size.maxDimension * 0.68f
+                    )
+                )
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            boardTheme.filigreeBright.copy(alpha = 0.08f),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.5f, 0f),
+                        radius = size.width * 0.85f
+                    )
+                )
+            }
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isWideLandscape = maxWidth > maxHeight && maxWidth >= 680.dp
+
+            if (isWideLandscape) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .width(305.dp)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            GameTopActionBar(
+                                sessionMode = state.sessionMode,
+                                roomCodeBadge = roomCodeBadge,
+                                canUndo = state.canUndo,
+                                showEndMatchAction = isMultiplayer && !isMatchOver,
+                                boardTheme = boardTheme,
+                                isThemePickerOpen = showThemePicker,
+                                onBackClick = {
+                                    if (isMatchOver) onExitToHome() else showMatchOptionsDialog = true
+                                },
+                                onToggleThemePicker = { showThemePicker = !showThemePicker },
+                                onRotateClick = onRotateBoard,
+                                onUndoClick = onUndoMove,
+                                onEndMatchClick = { showMatchOptionsDialog = true },
+                                onRulesClick = onOpenRules
+                            )
+                            BoardThemePickerBar(
+                                visible = showThemePicker,
+                                selectedTheme = boardTheme,
+                                selectedPieceStyle = pieceStyle,
+                                animationsEnabled = animationsEnabled,
+                                animationSpeed = animationSpeed,
+                                soundEnabled = soundEnabled,
+                                onSelectTheme = onSelectBoardTheme,
+                                onSelectPieceStyle = onSelectPieceStyle,
+                                onToggleSound = onToggleSound,
+                                onOpenSettings = {
+                                    showThemePicker = false
+                                    onOpenSettings()
+                                }
+                            )
+                            TurnStatusDock(
+                                game = game,
+                                isMyTurn = isMyTurn,
+                                matchEndedWithoutWinner = state.matchEndedWithoutWinner,
+                                selectedHole = state.selectedHole,
+                                validMoves = state.validMoves,
+                                boardTheme = boardTheme,
+                                pieceStyle = pieceStyle,
+                                onShowResult = if (isMatchOver && isInspectingFinalBoard) {
+                                    { isInspectingFinalBoard = false }
+                                } else null
+                            )
+                            PlayersProgressStrip(
+                                game = game,
+                                localSlot = state.localSlot,
+                                isNetworked = isMultiplayer,
+                                boardTheme = boardTheme,
+                                pieceStyle = pieceStyle
+                            )
+                        }
+                        MoveCounterFooter(
+                            moveCount = game.moveCount,
+                            boardTheme = boardTheme,
+                            pieceStyle = pieceStyle
+                        )
+                    }
+
+                    ChineseCheckersBoardCanvas(
+                        gameState = game,
+                        selectedHole = state.selectedHole,
+                        validMoves = state.validMoves,
+                        rotationDegrees = state.boardRotationDegrees,
+                        animatingMarble = state.animatingMarble,
+                        onHoleTapped = onHoleTapped,
+                        boardTheme = boardTheme,
+                        pieceStyle = pieceStyle,
+                        animationsEnabled = animationsEnabled,
+                        animationSpeed = animationSpeed,
+                        isPreviewOnly = isPreviewOnly,
+                        onHopLanded = onHopLanded,
+                        onAnimationFinished = onAnimationFinished,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    GameTopActionBar(
+                        sessionMode = state.sessionMode,
+                        roomCodeBadge = roomCodeBadge,
+                        canUndo = state.canUndo,
+                        showEndMatchAction = isMultiplayer && !isMatchOver,
+                        boardTheme = boardTheme,
+                        isThemePickerOpen = showThemePicker,
+                        onBackClick = {
+                            if (isMatchOver) onExitToHome() else showMatchOptionsDialog = true
+                        },
+                        onToggleThemePicker = { showThemePicker = !showThemePicker },
+                        onRotateClick = onRotateBoard,
+                        onUndoClick = onUndoMove,
+                        onEndMatchClick = { showMatchOptionsDialog = true },
+                        onRulesClick = onOpenRules,
+                        modifier = Modifier.widthIn(max = 600.dp)
+                    )
+
+                    BoardThemePickerBar(
+                        visible = showThemePicker,
+                        selectedTheme = boardTheme,
+                        selectedPieceStyle = pieceStyle,
+                        animationsEnabled = animationsEnabled,
+                        animationSpeed = animationSpeed,
+                        soundEnabled = soundEnabled,
+                        onSelectTheme = onSelectBoardTheme,
+                        onSelectPieceStyle = onSelectPieceStyle,
+                        onToggleSound = onToggleSound,
+                        onOpenSettings = {
+                            showThemePicker = false
+                            onOpenSettings()
+                        },
+                        modifier = Modifier.widthIn(max = 600.dp)
+                    )
+
+                    PlayersProgressStrip(
+                        game = game,
+                        localSlot = state.localSlot,
+                        isNetworked = isMultiplayer,
+                        boardTheme = boardTheme,
+                        pieceStyle = pieceStyle,
+                        modifier = Modifier
+                            .widthIn(max = 600.dp)
+                            .padding(vertical = 5.dp)
+                    )
+
+                    ChineseCheckersBoardCanvas(
+                        gameState = game,
+                        selectedHole = state.selectedHole,
+                        validMoves = state.validMoves,
+                        rotationDegrees = state.boardRotationDegrees,
+                        animatingMarble = state.animatingMarble,
+                        onHoleTapped = onHoleTapped,
+                        boardTheme = boardTheme,
+                        pieceStyle = pieceStyle,
+                        animationsEnabled = animationsEnabled,
+                        animationSpeed = animationSpeed,
+                        isPreviewOnly = isPreviewOnly,
+                        onHopLanded = onHopLanded,
+                        onAnimationFinished = onAnimationFinished,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    )
+
+                    TurnStatusDock(
+                        game = game,
+                        isMyTurn = isMyTurn,
+                        matchEndedWithoutWinner = state.matchEndedWithoutWinner,
+                        selectedHole = state.selectedHole,
+                        validMoves = state.validMoves,
+                        boardTheme = boardTheme,
+                        pieceStyle = pieceStyle,
+                        onShowResult = if (isMatchOver && isInspectingFinalBoard) {
+                            { isInspectingFinalBoard = false }
+                        } else null,
+                        modifier = Modifier
+                            .widthIn(max = 600.dp)
+                            .padding(horizontal = 4.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showVictoryOverlay,
+            enter = fadeIn() + scaleIn(initialScale = 0.92f),
+            exit = fadeOut(animationSpec = tween(180)),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            val winner = game.winner
+            val haloColor = winner?.corner?.marblePalette()?.primary ?: BrassGold
+            val titleText = when {
+                winner == null -> "Partida finalizada"
+                !state.matchEndSummary.isNullOrBlank() -> "¡Victoria por rendición!"
+                else -> "¡Victoria!"
+            }
+            val detailText = state.matchEndSummary
+                ?: if (winner != null) "Completó la estrella opuesta en ${game.moveCount} jugadas."
+                else "La sala quedó cerrada tras ${game.moveCount} jugadas."
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            listOf(
+                                haloColor.copy(alpha = 0.28f),
+                                Color.Black.copy(alpha = 0.78f)
+                            )
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .widthIn(max = 385.dp)
+                        .padding(24.dp),
+                    shape = RoundedCornerShape(28.dp),
+                    color = Color(0xFF1F1510),
+                    border = BorderStroke(1.5.dp, BrassGoldBright)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(76.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.radialGradient(
+                                        listOf(
+                                            haloColor.copy(alpha = 0.42f),
+                                            BrassGold.copy(alpha = 0.16f)
+                                        )
+                                    )
+                                )
+                                .border(1.8.dp, BrassGoldBright, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (winner != null) Icons.Rounded.EmojiEvents else Icons.Rounded.Flag,
+                                contentDescription = null,
+                                tint = BrassGoldBright,
+                                modifier = Modifier.size(38.dp)
+                            )
+                        }
+                        Text(
+                            text = titleText,
+                            style = if (winner != null && state.matchEndSummary.isNullOrBlank())
+                                MaterialTheme.typography.displaySmall
+                            else MaterialTheme.typography.headlineSmall,
+                            color = BrassGoldBright,
+                            textAlign = TextAlign.Center
+                        )
+                        if (winner != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                MarbleDot(corner = winner.corner, size = 24.dp)
+                                Text(
+                                    text = "${winner.name} ganó la partida",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                        Text(
+                            text = detailText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        if (state.sessionMode == SessionMode.LOCAL || state.sessionMode == SessionMode.ONLINE_CLOUD || state.isHost) {
+                            Button(
+                                onClick = onRematch,
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = BrassGold,
+                                    contentColor = EspressoDark
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .testTag("victory_rematch_button")
+                            ) {
+                                Icon(Icons.Rounded.Replay, contentDescription = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    if (state.sessionMode == SessionMode.ONLINE_CLOUD) "Crear nueva sala"
+                                    else "Jugar revancha"
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "El anfitrión puede iniciar la revancha.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { isInspectingFinalBoard = true },
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.2.dp, BrassGoldBright.copy(alpha = 0.72f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("victory_view_board_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Visibility,
+                                contentDescription = null,
+                                tint = BrassGoldBright,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Ver tablero",
+                                color = BrassGoldBright
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onExitToHome,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("victory_home_button")
+                        ) {
+                            Text(
+                                if (state.sessionMode == SessionMode.ONLINE_CLOUD) "Volver al lobby online"
+                                else "Volver al inicio"
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showMatchOptionsDialog && !isMatchOver) {
+        if (isMultiplayer) {
+            MultiplayerMatchOptionsDialog(
+                sessionMode = state.sessionMode,
+                isHost = state.isHost,
+                onDismiss = { showMatchOptionsDialog = false },
+                onLeaveTemporarily = {
+                    showMatchOptionsDialog = false
+                    onExitToHome()
+                },
+                onSurrender = {
+                    showMatchOptionsDialog = false
+                    onSurrenderMatch()
+                },
+                onTerminateMatch = {
+                    showMatchOptionsDialog = false
+                    onTerminateMatch()
+                }
+            )
+        } else {
+            AlertDialog(
+                onDismissRequest = { showMatchOptionsDialog = false },
+                containerColor = MaterialTheme.colorScheme.surface,
+                title = { Text("¿Salir de la partida?") },
+                text = { Text("Se perderá el progreso actual del tablero.") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showMatchOptionsDialog = false
+                            onExitToHome()
+                        },
+                        modifier = Modifier.testTag("confirm_exit_match_button")
+                    ) {
+                        Text("Salir", color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showMatchOptionsDialog = false }) {
+                        Text("Continuar jugando")
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun MultiplayerMatchOptionsDialog(
+    sessionMode: SessionMode,
+    isHost: Boolean,
+    onDismiss: () -> Unit,
+    onLeaveTemporarily: () -> Unit,
+    onSurrender: () -> Unit,
+    onTerminateMatch: () -> Unit
+) {
+    val isOnline = sessionMode == SessionMode.ONLINE_CLOUD
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF1F1510),
+        titleContentColor = BrassGoldBright,
+        title = { Text("Opciones de la partida") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (isOnline) {
+                        "Puedes salir temporalmente y volver desde «Tus partidas online», o rendirte / finalizar para cerrar la sala."
+                    } else {
+                        "Puedes rendirte para ceder la victoria, finalizar la partida o desconectarte de la mesa."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (isOnline) {
+                    OutlinedButton(
+                        onClick = onLeaveTemporarily,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("confirm_exit_match_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ExitToApp,
+                            contentDescription = null,
+                            tint = BrassGoldBright,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Salir sin terminar (volver luego)", color = BrassGoldBright)
+                    }
+                }
+
+                Button(
+                    onClick = onSurrender,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFC6473B),
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("dialog_surrender_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Flag,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Rendirse (gana el rival)")
+                }
+
+                if (isHost) {
+                    OutlinedButton(
+                        onClick = onTerminateMatch,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.70f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("dialog_terminate_match_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.StopCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isOnline) "Finalizar y cerrar sala" else "Finalizar partida",
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+
+                if (!isOnline) {
+                    OutlinedButton(
+                        onClick = onLeaveTemporarily,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("confirm_exit_match_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ExitToApp,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Desconectar y salir")
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Continuar jugando", color = BrassGoldBright)
+            }
+        }
+    )
+}
+
+@Composable
+private fun MoveCounterFooter(
+    moveCount: Int,
+    boardTheme: BoardVisualTheme,
+    pieceStyle: PieceStyle
+) {
+    Text(
+        text = "${boardTheme.labelEs} · ${pieceStyle.labelEs} · Jugadas: $moveCount",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+    )
+}

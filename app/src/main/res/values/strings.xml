@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Damas Chinas</string>
+    <string name="subtitle_home">Online · Wi-Fi Local · Bluetooth · CPU</string>
+    <string name="mode_online_title">Multijugador Online (Internet)</string>
+    <string name="mode_online_desc">Crea una sala con código de 6 letras y juega en tiempo real con amigos en cualquier red o país.</string>
+    <string name="mode_wifi_title">Servidor Wi-Fi / Zona Wi-Fi</string>
+    <string name="mode_wifi_desc">Inicia un servidor en tu celular y conecta de 2 a 6 jugadores en la misma red o punto de acceso.</string>
+    <string name="mode_bluetooth_title">Multijugador Bluetooth</string>
+    <string name="mode_bluetooth_desc">Juega directo entre celulares por Bluetooth sin necesidad de Wi-Fi ni datos.</string>
+    <string name="mode_local_title">Partida Local / Contra CPU</string>
+    <string name="mode_local_desc">Juega en el mismo celular pasando el turno o practica contra rivales inteligentes.</string>
+    <string name="label_player_name">Tu nombre en la mesa</string>
+    <string name="btn_rules">Reglas</string>
+    <string name="btn_back">Volver</string>
+    <string name="btn_start_match">Comenzar partida</string>
+    <string name="btn_rematch">Revancha</string>
+    <string name="btn_leave">Salir</string>
+    <string name="btn_host_wifi">Iniciar servidor aquí</string>
+    <string name="btn_join_wifi">Unirse a un servidor</string>
+    <string name="btn_host_bt">Crear sala Bluetooth</string>
+    <string name="btn_join_bt">Buscar sala Bluetooth</string>
+    <string name="cd_hero_board">Tablero artesanal de Damas Chinas con canicas de vidrio</string>
+    <string name="cd_rules">Ver reglas del juego</string>
+    <string name="cd_back">Regresar a la pantalla anterior</string>
+    <string name="cd_copy_ip">Copiar dirección IP</string>
+    <string name="cd_undo">Deshacer último movimiento</string>
+    <string name="cd_rotate_board">Rotar tablero</string>
+    <string name="cd_board_style">Cambiar estilo del tablero</string>
+    <string name="cd_end_match">Rendirse o finalizar partida</string>
+</resources>
