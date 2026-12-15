@@ -263,6 +263,7 @@ fun DamasChinasApp(
                         viewModel.playMenuSound()
                         viewModel.selectLobbyCorner(it)
                     },
+                    onSelectGameMode = viewModel::setLobbyGameMode,
                     onStartMatch = viewModel::startMultiplayerMatch,
                     onBack = viewModel::navigateHome
                 )
@@ -299,6 +300,7 @@ fun DamasChinasApp(
                     onCastArcanePower = viewModel::castLocalArcanePower,
                     onPlayArcaneEventSound = { viewModel.playCrystalPopSound(2) },
                     turnRemainingSeconds = state.turnRemainingSeconds,
+                    blitzClocksBySlot = state.blitzClocksBySlot,
                     timeoutNotice = state.timeoutNotice,
                     showChatAction = state.sessionMode != SessionMode.LOCAL,
                     unreadChatCount = state.unreadChatCount,
@@ -373,7 +375,7 @@ fun DamasChinasApp(
             SessionMode.BT_HOST, SessionMode.BT_CLIENT -> "Bluetooth"
             else -> "Sala"
         }
-        val activeHumans = activeNetworkGame.players.count { !it.isBot && !it.isSurrendered }
+        val activeHumans = activeNetworkGame.players.count { !it.isBot && !it.isEliminated }
         RoomChatBottomSheet(
             roomCode = transportLabel,
             currentUserId = "slot_${state.localSlot}",

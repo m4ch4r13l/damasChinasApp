@@ -1,10 +1,14 @@
 package com.example.network
 
+import com.example.game.ArcanePower
+import com.example.game.ArcanePowerTarget
 import com.example.game.BoardColorConfig
 import com.example.game.ColorAxis
+import com.example.game.GameMode
 import com.example.game.HexCoord
 import com.example.game.PlayerInfo
 import com.example.game.StarCorner
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,12 +35,30 @@ sealed interface MultiplayerEvent {
         val players: List<PlayerInfo>,
         val activeCorners: List<StarCorner>,
         val localSlot: Int,
-        val isHost: Boolean
+        val isHost: Boolean,
+        val gameMode: GameMode = GameMode.CLASSIC
     ) : MultiplayerEvent
 
-    data class MatchStarted(val players: List<PlayerInfo>) : MultiplayerEvent
-    data class MatchRematch(val players: List<PlayerInfo>) : MultiplayerEvent
+    data class MatchStarted(
+        val players: List<PlayerInfo>,
+        val gameMode: GameMode = GameMode.CLASSIC,
+        val seed: Long = 0L
+    ) : MultiplayerEvent
+    data class MatchRematch(
+        val players: List<PlayerInfo>,
+        val gameMode: GameMode = GameMode.CLASSIC,
+        val seed: Long = 0L
+    ) : MultiplayerEvent
     data class RemoteMoveReceived(val move: ProtocolMessage.MoveAction) : MultiplayerEvent
+    data class BlitzTimeoutReceived(
+        val timedOutSlot: Int,
+        val timedOutName: String
+    ) : MultiplayerEvent
+    data class ArcaneCastReceived(
+        val actorSlot: Int,
+        val power: ArcanePower,
+        val target: ArcanePowerTarget
+    ) : MultiplayerEvent
     data class MatchEnded(
         val actorSlot: Int,
         val actorName: String,
@@ -63,7 +85,8 @@ class RoomHostHub(
     private val hostName: String,
     private val transportLabel: String,
     private val onEvent: (MultiplayerEvent) -> Unit,
-    private val hostAvatarId: String = ""
+    private val hostAvatarId: String = "",
+    initialGameMode: GameMode = GameMode.CLASSIC
 ) {
     private data class RemoteClient(
         val slot: Int,
@@ -80,6 +103,7 @@ class RoomHostHub(
     private var nextSlotId = 1
     private var matchInProgress = false
     private var activePlayersSnapshot: List<PlayerInfo> = emptyList()
+    private var gameMode: GameMode = initialGameMode
 
     // Customizable color line configuration and per-slot corner assignments
     private var colorConfig = BoardColorConfig(playerCount = 2)
@@ -89,6 +113,16 @@ class RoomHostHub(
         scope.launch(Dispatchers.Default) {
             stateMutex.withLock {
                 reconcileSeatAssignmentsLocked()
+                emitLobbyUpdateLocked()
+            }
+        }
+    }
+
+    fun setGameMode(mode: GameMode) {
+        scope.launch(Dispatchers.IO) {
+            stateMutex.withLock {
+                if (matchInProgress || gameMode == mode) return@withLock
+                gameMode = mode
                 emitLobbyUpdateLocked()
             }
         }
@@ -245,6 +279,30 @@ class RoomHostHub(
                 broadcastToAllExcept(trustedMove, excludeSlot = client.slot)
                 onEvent(MultiplayerEvent.RemoteMoveReceived(trustedMove))
             }
+            is ProtocolMessage.BlitzTimeout -> {
+                val trusted = ProtocolMessage.BlitzTimeout(
+                    timedOutSlot = message.timedOutSlot,
+                    timedOutName = message.timedOutName
+                )
+                broadcastToAllExcept(trusted, excludeSlot = client.slot)
+                onEvent(
+                    MultiplayerEvent.BlitzTimeoutReceived(
+                        timedOutSlot = trusted.timedOutSlot,
+                        timedOutName = trusted.timedOutName
+                    )
+                )
+            }
+            is ProtocolMessage.ArcaneCast -> {
+                val trustedCast = message.copy(actorSlot = client.slot)
+                broadcastToAllExcept(trustedCast, excludeSlot = client.slot)
+                onEvent(
+                    MultiplayerEvent.ArcaneCastReceived(
+                        actorSlot = trustedCast.actorSlot,
+                        power = trustedCast.power,
+                        target = trustedCast.target
+                    )
+                )
+            }
             is ProtocolMessage.EndMatch -> {
                 // Guests can resign cleanly; host-only termination is enforced here
                 if (message.isResign) {
@@ -331,44 +389,75 @@ class RoomHostHub(
 
     fun startMatch(addBotIfSolo: Boolean = false) {
         scope.launch(Dispatchers.IO) {
-            val players = stateMutex.withLock {
+            val (players, mode) = stateMutex.withLock {
                 reconcileSeatAssignmentsLocked()
                 val built = buildCurrentPlayersLocked(includeBotWhenAlone = addBotIfSolo)
-                if (built.size < 2) return@withLock emptyList()
+                if (built.size < 2) return@withLock (emptyList<PlayerInfo>() to gameMode)
                 matchInProgress = true
                 activePlayersSnapshot = built
-                built
+                built to gameMode
             }
             if (players.size < 2) {
                 onEvent(MultiplayerEvent.StatusBanner("Espera al menos a 1 jugador más para comenzar.", isError = true))
                 return@launch
             }
-            broadcastToAllExcept(ProtocolMessage.StartGame(players), excludeSlot = -1)
-            onEvent(MultiplayerEvent.MatchStarted(players))
+            val seed = Random.nextLong()
+            broadcastToAllExcept(ProtocolMessage.StartGame(players, mode, seed), excludeSlot = -1)
+            onEvent(MultiplayerEvent.MatchStarted(players, mode, seed))
         }
     }
 
     fun requestRematch() {
         scope.launch(Dispatchers.IO) {
-            val players = stateMutex.withLock {
-                if (activePlayersSnapshot.size < 2) buildCurrentPlayersLocked(false)
+            val (players, mode) = stateMutex.withLock {
+                val list = if (activePlayersSnapshot.size < 2) buildCurrentPlayersLocked(false)
                 else activePlayersSnapshot
+                list to gameMode
             }
             if (players.size < 2) return@launch
-            broadcastToAllExcept(ProtocolMessage.Rematch(players), excludeSlot = -1)
-            onEvent(MultiplayerEvent.MatchRematch(players))
+            val seed = Random.nextLong()
+            broadcastToAllExcept(ProtocolMessage.Rematch(players, mode, seed), excludeSlot = -1)
+            onEvent(MultiplayerEvent.MatchRematch(players, mode, seed))
         }
     }
 
-    fun broadcastHostMove(from: HexCoord, to: HexCoord, path: List<HexCoord>, playerSlot: Int = 0) {
+    fun broadcastHostMove(
+        from: HexCoord,
+        to: HexCoord,
+        path: List<HexCoord>,
+        playerSlot: Int = 0,
+        remainingClockSeconds: Int? = null
+    ) {
         scope.launch(Dispatchers.IO) {
             val action = ProtocolMessage.MoveAction(
                 playerSlot = playerSlot,
                 from = from,
                 to = to,
-                path = path
+                path = path,
+                remainingClockSeconds = remainingClockSeconds
             )
             broadcastToAllExcept(action, excludeSlot = -1)
+        }
+    }
+
+    fun broadcastHostBlitzTimeout(timedOutSlot: Int, timedOutName: String) {
+        scope.launch(Dispatchers.IO) {
+            val msg = ProtocolMessage.BlitzTimeout(
+                timedOutSlot = timedOutSlot,
+                timedOutName = timedOutName
+            )
+            broadcastToAllExcept(msg, excludeSlot = -1)
+        }
+    }
+
+    fun broadcastHostArcaneCast(power: ArcanePower, target: ArcanePowerTarget, actorSlot: Int = 0) {
+        scope.launch(Dispatchers.IO) {
+            val msg = ProtocolMessage.ArcaneCast(
+                actorSlot = actorSlot,
+                power = power,
+                target = target
+            )
+            broadcastToAllExcept(msg, excludeSlot = -1)
         }
     }
 
@@ -448,12 +537,14 @@ class RoomHostHub(
     private suspend fun emitLobbyUpdateLocked() {
         val players = buildCurrentPlayersLocked(includeBotWhenAlone = false)
         val activeCorners = colorConfig.activeCornersClockwise()
+        val mode = gameMode
         onEvent(
             MultiplayerEvent.LobbyChanged(
                 players = players,
                 activeCorners = activeCorners,
                 localSlot = 0,
-                isHost = true
+                isHost = true,
+                gameMode = mode
             )
         )
         val clientsSnapshot = remoteClients.toList()
@@ -464,7 +555,8 @@ class RoomHostHub(
                     yourSlot = client.slot,
                     players = players,
                     activeCorners = activeCorners,
-                    transportLabel = transportLabel
+                    transportLabel = transportLabel,
+                    gameMode = mode
                 )
             )
             sendToClient(client, payload)
@@ -576,18 +668,36 @@ class RoomClientSession(
                                     players = msg.players,
                                     activeCorners = msg.activeCorners,
                                     localSlot = msg.yourSlot,
-                                    isHost = false
+                                    isHost = false,
+                                    gameMode = msg.gameMode
                                 )
                             )
                         }
                         is ProtocolMessage.StartGame -> {
-                            onEvent(MultiplayerEvent.MatchStarted(msg.players))
+                            onEvent(MultiplayerEvent.MatchStarted(msg.players, msg.gameMode, msg.seed))
                         }
                         is ProtocolMessage.Rematch -> {
-                            onEvent(MultiplayerEvent.MatchRematch(msg.players))
+                            onEvent(MultiplayerEvent.MatchRematch(msg.players, msg.gameMode, msg.seed))
                         }
                         is ProtocolMessage.MoveAction -> {
                             onEvent(MultiplayerEvent.RemoteMoveReceived(msg))
+                        }
+                        is ProtocolMessage.BlitzTimeout -> {
+                            onEvent(
+                                MultiplayerEvent.BlitzTimeoutReceived(
+                                    timedOutSlot = msg.timedOutSlot,
+                                    timedOutName = msg.timedOutName
+                                )
+                            )
+                        }
+                        is ProtocolMessage.ArcaneCast -> {
+                            onEvent(
+                                MultiplayerEvent.ArcaneCastReceived(
+                                    actorSlot = msg.actorSlot,
+                                    power = msg.power,
+                                    target = msg.target
+                                )
+                            )
                         }
                         is ProtocolMessage.EndMatch -> {
                             onEvent(
@@ -637,14 +747,43 @@ class RoomClientSession(
         }
     }
 
-    fun sendMove(from: HexCoord, to: HexCoord, path: List<HexCoord>) {
+    fun sendMove(
+        from: HexCoord,
+        to: HexCoord,
+        path: List<HexCoord>,
+        remainingClockSeconds: Int? = null
+    ) {
         scope.launch(Dispatchers.IO) {
             sendMessage(
                 ProtocolMessage.MoveAction(
                     playerSlot = localSlot,
                     from = from,
                     to = to,
-                    path = path
+                    path = path,
+                    remainingClockSeconds = remainingClockSeconds
+                )
+            )
+        }
+    }
+
+    fun sendBlitzTimeout(timedOutSlot: Int, timedOutName: String) {
+        scope.launch(Dispatchers.IO) {
+            sendMessage(
+                ProtocolMessage.BlitzTimeout(
+                    timedOutSlot = timedOutSlot,
+                    timedOutName = timedOutName
+                )
+            )
+        }
+    }
+
+    fun sendArcaneCast(power: ArcanePower, target: ArcanePowerTarget) {
+        scope.launch(Dispatchers.IO) {
+            sendMessage(
+                ProtocolMessage.ArcaneCast(
+                    actorSlot = localSlot,
+                    power = power,
+                    target = target
                 )
             )
         }

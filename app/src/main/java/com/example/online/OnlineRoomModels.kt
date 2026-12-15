@@ -2,6 +2,7 @@ package com.example.online
 
 import androidx.annotation.Keep
 import com.example.game.ArcaneMatchState
+import com.example.game.BlitzMatchState
 import com.example.game.ChineseCheckersEngine
 import com.example.game.CpuDifficulty
 import com.example.game.GameMode
@@ -58,12 +59,14 @@ data class OnlinePlayerRecord(
     val host: Boolean = false,
     val avatarId: String = "",
     val bot: Boolean = false,
-    val surrendered: Boolean = false
+    val surrendered: Boolean = false,
+    val timedOut: Boolean = false
 ) {
     fun toPlayerInfo(
         isOnline: Boolean? = null,
         isReady: Boolean? = null,
-        surrenderedOverride: Boolean = surrendered
+        surrenderedOverride: Boolean = surrendered,
+        timedOutOverride: Boolean = timedOut
     ): PlayerInfo = PlayerInfo(
         slot = slot.toInt(),
         name = name.ifBlank { if (bot) "CPU ${slot + 1}" else "Jugador ${slot + 1}" },
@@ -71,9 +74,10 @@ data class OnlinePlayerRecord(
         isHost = host,
         isBot = bot,
         avatarId = if (bot) "" else avatarId,
-        isOnline = if (bot || surrenderedOverride) null else isOnline,
+        isOnline = if (bot || surrenderedOverride || timedOutOverride) null else isOnline,
         isReady = if (bot) null else isReady,
-        isSurrendered = surrenderedOverride
+        isSurrendered = surrenderedOverride,
+        isTimedOut = timedOutOverride
     )
 
     fun toFirestoreMap(): Map<String, Any> = buildMap {
@@ -85,6 +89,7 @@ data class OnlinePlayerRecord(
         if (!bot && avatarId.isNotBlank()) put("avatarId", avatarId.take(24))
         if (bot) put("bot", true)
         if (surrendered) put("surrendered", true)
+        if (timedOut) put("timedOut", true)
     }
 
     companion object {
@@ -96,7 +101,8 @@ data class OnlinePlayerRecord(
             host = map["host"] as? Boolean ?: false,
             avatarId = map["avatarId"] as? String ?: "",
             bot = map["bot"] as? Boolean ?: false,
-            surrendered = map["surrendered"] as? Boolean ?: false
+            surrendered = map["surrendered"] as? Boolean ?: false,
+            timedOut = map["timedOut"] as? Boolean ?: false
         )
     }
 }
@@ -116,10 +122,12 @@ data class OnlineRoom(
     val memberUids: List<String> = emptyList(),
     val players: List<Map<String, Any?>> = emptyList(),
     val surrenderedUids: List<String> = emptyList(),
+    val timedOutUids: List<String> = emptyList(),
     val cpuDifficulty: String = CpuDifficulty.MEDIUM.wireValue,
     val activeCorners: List<Long> = emptyList(),
     val boardState: String = "",
     val arcaneState: Map<String, Any?>? = null,
+    val blitzState: Map<String, Any?>? = null,
     val currentTurnIndex: Long = 0L,
     val currentTurnUid: String = "",
     val moveCount: Long = 0L,
@@ -147,8 +155,14 @@ data class OnlineRoom(
     val parsedArcaneState: ArcaneMatchState?
         get() = ArcaneMatchState.fromFirestoreMap(arcaneState)
 
+    val parsedBlitzState: BlitzMatchState?
+        get() = BlitzMatchState.fromFirestoreMap(blitzState)
+
     val isResigned: Boolean
         get() = parsedStatus == OnlineRoomStatus.FINISHED && endReason == "resign"
+
+    val isTimedOutEnd: Boolean
+        get() = parsedStatus == OnlineRoomStatus.FINISHED && endReason == "timeout"
 
     val isTerminated: Boolean
         get() = parsedStatus == OnlineRoomStatus.FINISHED && (endReason == "terminated" || winnerUid.isNullOrBlank())
@@ -200,8 +214,16 @@ data class OnlineRoom(
     fun isMemberSurrendered(uid: String): Boolean =
         uid in surrenderedUids || parsedPlayers.any { it.uid == uid && it.surrendered }
 
+    fun isMemberTimedOut(uid: String): Boolean =
+        uid in timedOutUids || parsedPlayers.any { it.uid == uid && it.timedOut }
+
+    fun isMemberEliminated(uid: String): Boolean =
+        isMemberSurrendered(uid) || isMemberTimedOut(uid)
+
     val activeHumanCount: Int
-        get() = parsedPlayers.count { !it.bot && !it.surrendered && it.uid !in surrenderedUids }
+        get() = parsedPlayers.count {
+            !it.bot && !it.surrendered && !it.timedOut && it.uid !in surrenderedUids && it.uid !in timedOutUids
+        }
 
     val botCount: Int
         get() = botPlayers.size
@@ -265,9 +287,15 @@ data class OnlineRoom(
         val trackPresence = parsedStatus != OnlineRoomStatus.FINISHED
         val playerInfos = records.map { rec ->
             val hasSurrendered = rec.surrendered || rec.uid in surrenderedUids
+            val hasTimedOut = rec.timedOut || rec.uid in timedOutUids
             rec.toPlayerInfo(
-                isOnline = if (trackPresence && !rec.bot && !hasSurrendered) isMemberOnline(rec.uid, nowMs, selfActiveUid) else null,
-                surrenderedOverride = hasSurrendered
+                isOnline = if (trackPresence && !rec.bot && !hasSurrendered && !hasTimedOut) {
+                    isMemberOnline(rec.uid, nowMs, selfActiveUid)
+                } else {
+                    null
+                },
+                surrenderedOverride = hasSurrendered,
+                timedOutOverride = hasTimedOut
             )
         }
         val board = ChineseCheckersEngine.decodeBoardState(boardState)
@@ -307,7 +335,12 @@ data class OnlineRoom(
             lastMove = parsedLastMove,
             gameMode = parsedGameMode,
             arcane = if (parsedGameMode == GameMode.ARCANE) parsedArcaneState else null,
-            turnTimerSeconds = turnTimer.toInt().coerceAtLeast(0)
+            turnTimerSeconds = if (parsedGameMode == GameMode.BLITZ) 0 else turnTimer.toInt().coerceAtLeast(0),
+            blitz = if (parsedGameMode == GameMode.BLITZ) {
+                parsedBlitzState ?: BlitzMatchState.createInitial(playerInfos)
+            } else {
+                null
+            }
         )
     }
 

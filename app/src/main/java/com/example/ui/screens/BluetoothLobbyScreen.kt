@@ -50,10 +50,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.game.ColorAxis
+import com.example.game.GameMode
 import com.example.game.StarCorner
 import com.example.network.BluetoothPeerDevice
 import com.example.network.BluetoothPermissionHelper
 import com.example.ui.components.ArtisanalPanel
+import com.example.ui.components.GameModeBadgePill
+import com.example.ui.components.GameModeSelectorCard
 import com.example.ui.components.LobbyPlayersCard
 import com.example.ui.components.ScreenTopHeader
 import com.example.ui.components.SegmentedModeToggle
@@ -73,6 +76,7 @@ fun BluetoothLobbyScreen(
     onSelectLobbyAxis: (ColorAxis) -> Unit,
     onSelectLobbyTriangleFor3: (Boolean) -> Unit,
     onSelectLobbyCorner: (StarCorner) -> Unit,
+    onSelectGameMode: (GameMode) -> Unit,
     onStartMatch: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -237,6 +241,11 @@ fun BluetoothLobbyScreen(
                 )
 
                 if (state.btTabIsHost) {
+                    GameModeSelectorCard(
+                        selectedMode = state.lobbyGameMode,
+                        onSelectMode = onSelectGameMode
+                    )
+
                     ArtisanalPanel(highlighted = state.btHosting, contentPadding = 18.dp) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -373,6 +382,7 @@ fun BluetoothLobbyScreen(
                         )
                         ArtisanalPanel(contentPadding = 14.dp) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
@@ -384,8 +394,10 @@ fun BluetoothLobbyScreen(
                                 Text(
                                     text = "Conectado. Esperando al anfitrión...",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                GameModeBadgePill(gameMode = state.lobbyGameMode, compact = true)
                             }
                         }
                     } else {

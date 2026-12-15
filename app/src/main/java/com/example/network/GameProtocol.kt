@@ -1,5 +1,8 @@
 package com.example.network
 
+import com.example.game.ArcanePower
+import com.example.game.ArcanePowerTarget
+import com.example.game.GameMode
 import com.example.game.HexCoord
 import com.example.game.PlayerInfo
 import com.example.game.StarCorner
@@ -14,16 +17,35 @@ sealed interface ProtocolMessage {
         val yourSlot: Int,
         val players: List<PlayerInfo>,
         val activeCorners: List<StarCorner>,
-        val transportLabel: String
+        val transportLabel: String,
+        val gameMode: GameMode = GameMode.CLASSIC
     ) : ProtocolMessage
-    data class StartGame(val players: List<PlayerInfo>) : ProtocolMessage
+    data class StartGame(
+        val players: List<PlayerInfo>,
+        val gameMode: GameMode = GameMode.CLASSIC,
+        val seed: Long = 0L
+    ) : ProtocolMessage
     data class MoveAction(
         val playerSlot: Int,
         val from: HexCoord,
         val to: HexCoord,
-        val path: List<HexCoord>
+        val path: List<HexCoord>,
+        val remainingClockSeconds: Int? = null
     ) : ProtocolMessage
-    data class Rematch(val players: List<PlayerInfo>) : ProtocolMessage
+    data class BlitzTimeout(
+        val timedOutSlot: Int,
+        val timedOutName: String
+    ) : ProtocolMessage
+    data class ArcaneCast(
+        val actorSlot: Int,
+        val power: ArcanePower,
+        val target: ArcanePowerTarget
+    ) : ProtocolMessage
+    data class Rematch(
+        val players: List<PlayerInfo>,
+        val gameMode: GameMode = GameMode.CLASSIC,
+        val seed: Long = 0L
+    ) : ProtocolMessage
     data class EndMatch(
         val actorSlot: Int,
         val actorName: String,
@@ -58,6 +80,7 @@ object GameProtocol {
                 json.put("hostName", message.hostName)
                 json.put("yourSlot", message.yourSlot)
                 json.put("transport", message.transportLabel)
+                json.put("gameMode", message.gameMode.wireValue)
                 json.put("players", encodePlayers(message.players))
                 val cornersArr = JSONArray()
                 for (c in message.activeCorners) cornersArr.put(c.id)
@@ -65,6 +88,8 @@ object GameProtocol {
             }
             is ProtocolMessage.StartGame -> {
                 json.put("type", "START")
+                json.put("gameMode", message.gameMode.wireValue)
+                json.put("seed", message.seed)
                 json.put("players", encodePlayers(message.players))
             }
             is ProtocolMessage.MoveAction -> {
@@ -74,6 +99,7 @@ object GameProtocol {
                 json.put("fromR", message.from.r)
                 json.put("toQ", message.to.q)
                 json.put("toR", message.to.r)
+                message.remainingClockSeconds?.let { json.put("remSec", it) }
                 val pathArray = JSONArray()
                 for (step in message.path) {
                     val item = JSONArray()
@@ -83,8 +109,39 @@ object GameProtocol {
                 }
                 json.put("path", pathArray)
             }
+            is ProtocolMessage.BlitzTimeout -> {
+                json.put("type", "BLITZ_TIMEOUT")
+                json.put("slot", message.timedOutSlot)
+                json.put("name", message.timedOutName)
+            }
+            is ProtocolMessage.ArcaneCast -> {
+                json.put("type", "ARCANE_CAST")
+                json.put("slot", message.actorSlot)
+                json.put("power", message.power.wireValue)
+                when (val t = message.target) {
+                    ArcanePowerTarget.None -> json.put("tKind", "none")
+                    is ArcanePowerTarget.SingleCoord -> {
+                        json.put("tKind", "coord")
+                        json.put("q1", t.coord.q)
+                        json.put("r1", t.coord.r)
+                    }
+                    is ArcanePowerTarget.CoordPair -> {
+                        json.put("tKind", "pair")
+                        json.put("q1", t.first.q)
+                        json.put("r1", t.first.r)
+                        json.put("q2", t.second.q)
+                        json.put("r2", t.second.r)
+                    }
+                    is ArcanePowerTarget.RivalSlot -> {
+                        json.put("tKind", "rival")
+                        json.put("rivalSlot", t.slot)
+                    }
+                }
+            }
             is ProtocolMessage.Rematch -> {
                 json.put("type", "REMATCH")
+                json.put("gameMode", message.gameMode.wireValue)
+                json.put("seed", message.seed)
                 json.put("players", encodePlayers(message.players))
             }
             is ProtocolMessage.EndMatch -> {
@@ -138,11 +195,14 @@ object GameProtocol {
                         yourSlot = json.optInt("yourSlot", 0),
                         players = players,
                         activeCorners = activeCorners,
-                        transportLabel = json.optString("transport", "Multijugador")
+                        transportLabel = json.optString("transport", "Multijugador"),
+                        gameMode = GameMode.fromWire(json.optString("gameMode", GameMode.CLASSIC.wireValue))
                     )
                 }
                 "START" -> ProtocolMessage.StartGame(
-                    players = decodePlayers(json.optJSONArray("players"))
+                    players = decodePlayers(json.optJSONArray("players")),
+                    gameMode = GameMode.fromWire(json.optString("gameMode", GameMode.CLASSIC.wireValue)),
+                    seed = json.optLong("seed", 0L)
                 )
                 "MOVE" -> {
                     val from = HexCoord(json.getInt("fromQ"), json.getInt("fromR"))
@@ -158,15 +218,42 @@ object GameProtocol {
                             }
                         }
                     }
+                    val remSec = if (json.has("remSec")) json.optInt("remSec", -1).takeIf { it >= 0 } else null
                     ProtocolMessage.MoveAction(
                         playerSlot = json.optInt("slot", 0),
                         from = from,
                         to = to,
-                        path = path
+                        path = path,
+                        remainingClockSeconds = remSec
+                    )
+                }
+                "BLITZ_TIMEOUT" -> ProtocolMessage.BlitzTimeout(
+                    timedOutSlot = json.optInt("slot", 0),
+                    timedOutName = json.optString("name", "Jugador").trim().ifBlank { "Jugador" }
+                )
+                "ARCANE_CAST" -> {
+                    val power = ArcanePower.fromWire(json.optString("power")) ?: return@runCatching null
+                    val target: ArcanePowerTarget = when (json.optString("tKind", "none")) {
+                        "coord" -> ArcanePowerTarget.SingleCoord(
+                            HexCoord(json.getInt("q1"), json.getInt("r1"))
+                        )
+                        "pair" -> ArcanePowerTarget.CoordPair(
+                            HexCoord(json.getInt("q1"), json.getInt("r1")),
+                            HexCoord(json.getInt("q2"), json.getInt("r2"))
+                        )
+                        "rival" -> ArcanePowerTarget.RivalSlot(json.getInt("rivalSlot"))
+                        else -> ArcanePowerTarget.None
+                    }
+                    ProtocolMessage.ArcaneCast(
+                        actorSlot = json.optInt("slot", 0),
+                        power = power,
+                        target = target
                     )
                 }
                 "REMATCH" -> ProtocolMessage.Rematch(
-                    players = decodePlayers(json.optJSONArray("players"))
+                    players = decodePlayers(json.optJSONArray("players")),
+                    gameMode = GameMode.fromWire(json.optString("gameMode", GameMode.CLASSIC.wireValue)),
+                    seed = json.optLong("seed", 0L)
                 )
                 "END_MATCH" -> ProtocolMessage.EndMatch(
                     actorSlot = json.optInt("slot", 0),

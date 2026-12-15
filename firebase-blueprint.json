@@ -32,11 +32,15 @@
         },
         "players": {
           "type": "array",
-          "description": "Bounded list of player maps ({uid, name, slot, cornerId, host, avatarId?, bot?, surrendered?}) participating in the match, including optional host-added CPU bots."
+          "description": "Bounded list of player maps ({uid, name, slot, cornerId, host, avatarId?, bot?, surrendered?, timedOut?}) participating in the match, including optional host-added CPU bots."
         },
         "surrenderedUids": {
           "type": "array",
           "description": "Optional list of Firebase Auth UIDs of players who surrendered mid-match in a multi-player game."
+        },
+        "timedOutUids": {
+          "type": "array",
+          "description": "Optional list of Firebase Auth UIDs of players whose Relámpago (Blitz) global clock reached 00:00."
         },
         "cpuDifficulty": {
           "type": "string",
@@ -49,12 +53,16 @@
         },
         "gameMode": {
           "type": "string",
-          "enum": ["classic", "arcane"],
-          "description": "Game mode for the match: classic traditional Chinese Checkers or Batalla Arcano with runes and 12 tactical powers."
+          "enum": ["classic", "arcane", "blitz"],
+          "description": "Game mode for the match: classic traditional Chinese Checkers, Batalla Arcano with runes and 12 tactical powers, or Relámpago (Blitz) chess-clock mode."
         },
         "arcaneState": {
           "type": "object",
           "description": "Optional synchronized Batalla Arcano match state ({runes, inventories, frozen, walls, shields, skipped, phantom, doubleStep, doubleFirst, shoveJump, decoy, spawnTurns, lastEvent, seq})."
+        },
+        "blitzState": {
+          "type": "object",
+          "description": "Optional synchronized Relámpago (Blitz) match state ({clocks, stones, bSeq?, bSlot?, bSec?, toSlot?, toName?})."
         },
         "turnTimer": {
           "type": "integer",
@@ -103,16 +111,16 @@
         },
         "endReason": {
           "type": "string",
-          "enum": ["normal", "resign", "terminated"],
-          "description": "Optional reason explaining how the match finished (normal win, surrender/resign, or host-terminated)."
+          "enum": ["normal", "resign", "terminated", "timeout"],
+          "description": "Optional reason explaining how the match finished (normal win, surrender/resign, host-terminated, or Blitz clock timeout)."
         },
         "endedByUid": {
           "type": "string",
-          "description": "Optional Firebase Auth UID of the player who resigned or terminated the match."
+          "description": "Optional Firebase Auth UID of the player who resigned, timed out, or terminated the match."
         },
         "endedByName": {
           "type": "string",
-          "description": "Optional display name of the player who resigned or terminated the match."
+          "description": "Optional display name of the player who resigned, timed out, or terminated the match."
         },
         "presence": {
           "type": "object",

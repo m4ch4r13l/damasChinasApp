@@ -123,7 +123,8 @@ fun LocalSetupScreen(
 
                 TurnTimerSelectorCard(
                     selectedSeconds = turnTimerSeconds,
-                    onSelectSeconds = onSelectTurnTimerSeconds
+                    onSelectSeconds = onSelectTurnTimerSeconds,
+                    isBlitzMode = gameMode == GameMode.BLITZ
                 )
 
                 ArtisanalPanel(contentPadding = 16.dp) {

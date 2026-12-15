@@ -52,6 +52,9 @@ object ChineseCheckersEngine {
         }
     }
 
+    fun isCenterHexHole(coord: HexCoord): Boolean =
+        isValidStarHole(coord) && holeHomeCorner(coord) == null
+
     fun createInitialState(
         players: List<PlayerInfo>,
         gameMode: GameMode = GameMode.CLASSIC,
@@ -75,6 +78,12 @@ object ChineseCheckersEngine {
         } else {
             null
         }
+        val blitz = if (gameMode == GameMode.BLITZ) {
+            BlitzMatchState.createInitial(players)
+        } else {
+            null
+        }
+        val effectiveTurnTimer = if (gameMode == GameMode.BLITZ) 0 else turnTimerSeconds
         return GameState(
             board = board,
             players = players,
@@ -84,7 +93,8 @@ object ChineseCheckersEngine {
             lastMove = null,
             gameMode = gameMode,
             arcane = arcane,
-            turnTimerSeconds = turnTimerSeconds
+            turnTimerSeconds = effectiveTurnTimer,
+            blitz = blitz
         )
     }
 
@@ -94,7 +104,7 @@ object ChineseCheckersEngine {
      */
     fun getValidMoves(state: GameState, from: HexCoord): Map<HexCoord, List<HexCoord>> {
         if (state.winner != null) return emptyMap()
-        if (state.currentPlayer.isSurrendered) return emptyMap()
+        if (state.currentPlayer.isEliminated) return emptyMap()
         val owner = state.board[from] ?: return emptyMap()
         if (owner != state.currentPlayer.corner) return emptyMap()
         val arcane = state.arcane
@@ -110,6 +120,7 @@ object ChineseCheckersEngine {
             board = state.board,
             from = from,
             wallCoords = wallCoords,
+            stoneObstacles = state.stoneObstacles,
             decoyCoord = decoyCoord,
             phantomJump = phantomJump,
             simpleOnly = simpleOnly
@@ -135,6 +146,7 @@ object ChineseCheckersEngine {
             board = state.board,
             from = from,
             wallCoords = wallCoords,
+            stoneObstacles = state.stoneObstacles,
             decoyCoord = arcane?.decoy?.coord,
             phantomJump = false,
             simpleOnly = false
@@ -145,16 +157,17 @@ object ChineseCheckersEngine {
         board: Map<HexCoord, StarCorner>,
         from: HexCoord,
         wallCoords: Set<HexCoord> = emptySet(),
+        stoneObstacles: Set<HexCoord> = emptySet(),
         decoyCoord: HexCoord? = null,
         phantomJump: Boolean = false,
         simpleOnly: Boolean = false
     ): Map<HexCoord, List<HexCoord>> {
         val result = linkedMapOf<HexCoord, List<HexCoord>>()
         fun isJumpableStone(coord: HexCoord): Boolean =
-            (coord in board || coord == decoyCoord) && coord !in wallCoords
+            (coord in board || coord in stoneObstacles || coord == decoyCoord) && coord !in wallCoords
 
         fun isOpenLanding(coord: HexCoord): Boolean =
-            coord in ALL_HOLES && coord !in board && coord != decoyCoord && coord !in wallCoords
+            coord in ALL_HOLES && coord !in board && coord !in stoneObstacles && coord != decoyCoord && coord !in wallCoords
 
         // 1. Single-step moves to adjacent empty non-walled holes
         for (dir in HexCoord.DIRECTIONS) {
@@ -217,7 +230,8 @@ object ChineseCheckersEngine {
         from: HexCoord,
         to: HexCoord,
         providedPath: List<HexCoord>? = null,
-        random: kotlin.random.Random = kotlin.random.Random.Default
+        random: kotlin.random.Random = kotlin.random.Random.Default,
+        activeRemainingSecondsBeforeMove: Int? = null
     ): GameState? {
         if (state.winner != null) return null
         val validMoves = getValidMoves(state, from)
@@ -262,6 +276,19 @@ object ChineseCheckersEngine {
             )
         }
 
+        val nextBlitz = if (state.gameMode == GameMode.BLITZ) {
+            val baseBlitz = state.blitz ?: BlitzMatchState.createInitial(state.players)
+            val (updatedBlitz, _) = BlitzEngine.finalizeMoveClock(
+                previousBlitz = baseBlitz,
+                activePlayer = activePlayer,
+                path = move.path,
+                remainingSecondsBeforeMove = activeRemainingSecondsBeforeMove
+            )
+            updatedBlitz
+        } else {
+            state.blitz
+        }
+
         val nextTurnIndex = if (hasWon) {
             state.currentTurnIndex
         } else {
@@ -273,7 +300,8 @@ object ChineseCheckersEngine {
             currentTurnIndex = nextTurnIndex,
             winner = if (hasWon) activePlayer else null,
             moveCount = state.moveCount + 1,
-            lastMove = move
+            lastMove = move,
+            blitz = nextBlitz
         )
     }
 
@@ -303,6 +331,11 @@ object ChineseCheckersEngine {
         return state.copy(currentTurnIndex = nextTurnIndex)
     }
 
+    fun applyBlitzTimeout(
+        state: GameState,
+        timedOutSlot: Int = state.currentPlayer.slot
+    ): BlitzTimeoutResult? = BlitzEngine.applyBlitzClockTimeout(state, timedOutSlot)
+
     data class SurrenderResult(
         val nextState: GameState,
         val surrenderedPlayer: PlayerInfo,
@@ -314,7 +347,7 @@ object ChineseCheckersEngine {
         if (players.isEmpty()) return 0
         for (step in 1..players.size) {
             val idx = (fromIndex + step) % players.size
-            if (!players[idx].isSurrendered) return idx
+            if (!players[idx].isEliminated) return idx
         }
         return fromIndex.coerceIn(0, players.lastIndex)
     }
@@ -329,7 +362,7 @@ object ChineseCheckersEngine {
         val targetIndex = state.players.indexOfFirst { it.slot == playerSlot }
         if (targetIndex < 0) return null
         val target = state.players[targetIndex]
-        if (target.isSurrendered) return null
+        if (target.isEliminated) return null
 
         val surrenderedPlayer = target.copy(isSurrendered = true)
         val nextPlayers = state.players.toMutableList().apply {
@@ -337,8 +370,8 @@ object ChineseCheckersEngine {
         }
         val nextBoard = state.board.filterValues { it != target.corner }
 
-        val activeHumans = nextPlayers.filter { !it.isSurrendered && !it.isBot }
-        val activeBots = nextPlayers.filter { !it.isSurrendered && it.isBot }
+        val activeHumans = nextPlayers.filter { !it.isEliminated && !it.isBot }
+        val activeBots = nextPlayers.filter { !it.isEliminated && it.isBot }
 
         val winner: PlayerInfo? = when {
             activeHumans.size == 1 -> activeHumans.first()
@@ -351,7 +384,7 @@ object ChineseCheckersEngine {
 
         val nextTurnIndex = if (matchEnded) {
             state.currentTurnIndex.coerceIn(0, nextPlayers.lastIndex)
-        } else if (state.currentTurnIndex == targetIndex || nextPlayers[state.currentTurnIndex].isSurrendered) {
+        } else if (state.currentTurnIndex == targetIndex || nextPlayers[state.currentTurnIndex].isEliminated) {
             nextActiveTurnIndex(nextPlayers, targetIndex)
         } else {
             state.currentTurnIndex

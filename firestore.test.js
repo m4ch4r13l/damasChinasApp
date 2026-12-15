@@ -1728,6 +1728,301 @@ test("Optional 60s turnTimer validates values, supports decoy/shoveJump arcane s
   );
 });
 
+test("Relámpago (Blitz) rooms validate gameMode/turnTimer, sync blitzState clocks/bonuses, and enforce 2p & 3p timeout rules", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const carolDb = testEnv.authenticatedContext(CAROL_UID).firestore();
+  const BLITZ_2P = "BLZ201";
+  const BLITZ_3P = "BLZ301";
+
+  // Blitz room with turnTimer: 60 is rejected (Blitz uses global chess clock, not 1-min turn timer)
+  await assertFails(
+    aliceDb.collection("online_rooms").doc("BADBLZ").set({
+      ...makeWaitingRoomPayload(ALICE_UID),
+      roomCode: "BADBLZ",
+      gameMode: "blitz",
+      turnTimer: 60,
+    })
+  );
+
+  // Valid public 2-player Blitz room created
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(BLITZ_2P).set({
+      ...makeWaitingRoomPayload(ALICE_UID),
+      roomCode: BLITZ_2P,
+      isPublic: true,
+      maxPlayers: 2,
+      gameMode: "blitz",
+      turnTimer: 0,
+    })
+  );
+
+  // Bob joins 2p Blitz room
+  await assertSucceeds(
+    bobDb.collection("online_rooms").doc(BLITZ_2P).update({
+      memberUids: [ALICE_UID, BOB_UID],
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 3, host: false },
+      ],
+      updatedAt: pastTime(6000),
+    })
+  );
+
+  // Host starts 2p Blitz room with initial 180s clocks and empty stone list
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(BLITZ_2P).update({
+      status: "playing",
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 3, host: false },
+      ],
+      boardState: makeBoardState("0", "3"),
+      blitzState: {
+        clocks: { "0": 180, "1": 180 },
+        stones: [],
+      },
+      currentTurnIndex: 0,
+      currentTurnUid: ALICE_UID,
+      moveCount: 0,
+      turnStartedAt: pastTime(5500),
+      updatedAt: pastTime(5500),
+    })
+  );
+
+  // Alice submits a forward-jump move updating her clock with +5s bonus metadata
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(BLITZ_2P).update({
+      boardState: "." + "0".repeat(9) + "0" + ".".repeat(100) + "3".repeat(10),
+      blitzState: {
+        clocks: { "0": 182, "1": 180 },
+        stones: [],
+        bSeq: 1,
+        bSlot: 0,
+        bSec: 5,
+      },
+      currentTurnIndex: 1,
+      currentTurnUid: BOB_UID,
+      moveCount: 1,
+      lastMove: { fromQ: 0, fromR: 4, toQ: 0, toR: 2, playerSlot: 0, path: ["0,4", "0,2"] },
+      turnStartedAt: pastTime(5000),
+      status: "playing",
+      updatedAt: pastTime(5000),
+    })
+  );
+
+  // Outsider Carol CANNOT resolve a Blitz timeout on BLITZ_2P
+  await assertFails(
+    carolDb.collection("online_rooms").doc(BLITZ_2P).update({
+      status: "finished",
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 3, host: false, timedOut: true },
+      ],
+      timedOutUids: [BOB_UID],
+      boardState: "." + "0".repeat(9) + "0" + ".".repeat(100) + "3".repeat(10),
+      winnerUid: ALICE_UID,
+      winnerName: "Alice",
+      endReason: "timeout",
+      endedByUid: BOB_UID,
+      endedByName: "Bob",
+      timeoutCount: 1,
+      lastTimeoutName: "Bob",
+      blitzState: {
+        clocks: { "0": 182, "1": 0 },
+        stones: [],
+        toSlot: 1,
+        toName: "Bob",
+      },
+      updatedAt: pastTime(4500),
+    })
+  );
+
+  // Bob CANNOT award himself victory when his own clock runs out
+  await assertFails(
+    bobDb.collection("online_rooms").doc(BLITZ_2P).update({
+      status: "finished",
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 3, host: false, timedOut: true },
+      ],
+      timedOutUids: [BOB_UID],
+      boardState: "." + "0".repeat(9) + "0" + ".".repeat(100) + "3".repeat(10),
+      winnerUid: BOB_UID,
+      winnerName: "Bob",
+      endReason: "timeout",
+      endedByUid: BOB_UID,
+      endedByName: "Bob",
+      timeoutCount: 1,
+      lastTimeoutName: "Bob",
+      blitzState: {
+        clocks: { "0": 182, "1": 0 },
+        stones: [],
+        toSlot: 1,
+        toName: "Bob",
+      },
+      updatedAt: pastTime(4500),
+    })
+  );
+
+  // Alice (active opponent failover) resolves Bob's 00:00 timeout -> instant defeat by time
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(BLITZ_2P).update({
+      status: "finished",
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 3, host: false, timedOut: true },
+      ],
+      timedOutUids: [BOB_UID],
+      boardState: "." + "0".repeat(9) + "0" + ".".repeat(100) + "3".repeat(10),
+      winnerUid: ALICE_UID,
+      winnerName: "Alice",
+      endReason: "timeout",
+      endedByUid: BOB_UID,
+      endedByName: "Bob",
+      timeoutCount: 1,
+      lastTimeoutName: "Bob",
+      blitzState: {
+        clocks: { "0": 182, "1": 0 },
+        stones: [],
+        toSlot: 1,
+        toName: "Bob",
+      },
+      updatedAt: pastTime(4000),
+    })
+  );
+
+  // --- 3-Player Blitz room: timeout eliminates active player, leaves neutral stones, continues match ---
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(BLITZ_3P).set({
+      ...makeWaitingRoomPayload(ALICE_UID),
+      roomCode: BLITZ_3P,
+      maxPlayers: 3,
+      gameMode: "blitz",
+      turnTimer: 0,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("online_rooms").doc(BLITZ_3P).update({
+      memberUids: [ALICE_UID, BOB_UID],
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 2, host: false },
+      ],
+      updatedAt: pastTime(5800),
+    })
+  );
+  await assertSucceeds(
+    carolDb.collection("online_rooms").doc(BLITZ_3P).update({
+      memberUids: [ALICE_UID, BOB_UID, CAROL_UID],
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 2, host: false },
+        { uid: CAROL_UID, name: "Carol", slot: 2, cornerId: 4, host: false },
+      ],
+      updatedAt: pastTime(5600),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(BLITZ_3P).update({
+      status: "playing",
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 2, host: false },
+        { uid: CAROL_UID, name: "Carol", slot: 2, cornerId: 4, host: false },
+      ],
+      boardState: makeBoardState("0", "2"),
+      blitzState: {
+        clocks: { "0": 180, "1": 180, "2": 180 },
+        stones: [],
+      },
+      currentTurnIndex: 1,
+      currentTurnUid: BOB_UID,
+      moveCount: 0,
+      turnStartedAt: pastTime(5200),
+      updatedAt: pastTime(5200),
+    })
+  );
+
+  // Bob's clock reaches 00:00 in 3p Blitz -> Bob eliminated, center marbles become stones, turn advances to Carol
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(BLITZ_3P).update({
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 2, host: false, timedOut: true },
+        { uid: CAROL_UID, name: "Carol", slot: 2, cornerId: 4, host: false },
+      ],
+      timedOutUids: [BOB_UID],
+      boardState: makeBoardState("0", "."),
+      currentTurnIndex: 2,
+      currentTurnUid: CAROL_UID,
+      turnStartedAt: pastTime(4600),
+      timeoutCount: 1,
+      lastTimeoutName: "Bob",
+      blitzState: {
+        clocks: { "0": 180, "1": 0, "2": 180 },
+        stones: ["0,0", "1,-1"],
+        toSlot: 1,
+        toName: "Bob",
+      },
+      updatedAt: pastTime(4600),
+    })
+  );
+
+  // Timed-out Bob CANNOT submit moves anymore
+  await assertFails(
+    bobDb.collection("online_rooms").doc(BLITZ_3P).update({
+      boardState: makeBoardState("0", "."),
+      blitzState: {
+        clocks: { "0": 180, "1": 0, "2": 180 },
+        stones: ["0,0", "1,-1"],
+      },
+      currentTurnIndex: 0,
+      currentTurnUid: ALICE_UID,
+      moveCount: 1,
+      lastMove: { fromQ: 0, fromR: 0, toQ: 0, toR: 1, playerSlot: 1, path: ["0,0", "0,1"] },
+      status: "playing",
+      updatedAt: pastTime(4200),
+    })
+  );
+
+  // Carol CANNOT pass turn back to eliminated Bob
+  await assertFails(
+    carolDb.collection("online_rooms").doc(BLITZ_3P).update({
+      boardState: makeBoardState("0", "."),
+      blitzState: {
+        clocks: { "0": 180, "1": 0, "2": 175 },
+        stones: ["0,0", "1,-1"],
+      },
+      currentTurnIndex: 1,
+      currentTurnUid: BOB_UID,
+      moveCount: 1,
+      lastMove: { fromQ: 1, fromR: 1, toQ: 1, toR: 2, playerSlot: 2, path: ["1,1", "1,2"] },
+      status: "playing",
+      updatedAt: pastTime(4000),
+    })
+  );
+
+  // Carol plays and passes turn cleanly to Alice
+  await assertSucceeds(
+    carolDb.collection("online_rooms").doc(BLITZ_3P).update({
+      boardState: makeBoardState("0", "."),
+      blitzState: {
+        clocks: { "0": 180, "1": 0, "2": 175 },
+        stones: ["0,0", "1,-1"],
+      },
+      currentTurnIndex: 0,
+      currentTurnUid: ALICE_UID,
+      moveCount: 1,
+      lastMove: { fromQ: 1, fromR: 1, toQ: 1, toR: 2, playerSlot: 2, path: ["1,1", "1,2"] },
+      turnStartedAt: pastTime(3800),
+      status: "playing",
+      updatedAt: pastTime(3800),
+    })
+  );
+});
+
+
 
 
 

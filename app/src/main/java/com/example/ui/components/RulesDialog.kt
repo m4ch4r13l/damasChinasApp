@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Public
@@ -61,7 +62,12 @@ fun RulesDialog(onDismiss: () -> Unit) {
                 RuleRow(
                     icon = Icons.Rounded.AutoAwesome,
                     title = "Modo Batalla Arcano (12 Poderes)",
-                    body = "Aparecen 5 runas mágicas en el hexágono central con un anillo de 4 arcos (duran 4 rondas antes de reubicarse). Termina tu turno encima de una runa para guardar hasta 2 poderes tácticos: Salto Fantasma, Paso Doble, Imán de Meta, Intercambio Cruzado, Congelar, Retroceso (1 casilla), Muro Arcano, Turno Robado, Ficha Señuelo, Escudo Mágico, Salto con Empuje y Robo de Poder. Además, puedes activar un temporizador opcional de 1 minuto por turno en cualquier modo."
+                    body = "Aparecen 5 runas mágicas en el hexágono central con un anillo de 4 arcos (duran 4 rondas antes de reubicarse). Termina tu turno encima de una runa para guardar hasta 2 poderes tácticos: Salto Fantasma, Paso Doble, Imán de Meta, Intercambio Cruzado, Congelar, Retroceso (1 casilla), Muro Arcano, Turno Robado, Ficha Señuelo, Escudo Mágico, Salto con Empuje y Robo de Poder. Además, puedes activar un temporizador opcional de 1 minuto por turno en Clásico o Arcano."
+                )
+                RuleRow(
+                    icon = Icons.Rounded.Bolt,
+                    title = "Modo Relámpago (Blitz)",
+                    body = "Cada jugador tiene un reloj global de 20 segundos que solo corre durante su turno. Cada salto que acerque tu ficha hacia tu triángulo meta suma +5s (hasta +15s por turno). Si llegas a 00:00 en 1 vs 1 pierdes al instante; en 3+ jugadores quedas eliminado, tus fichas en triángulos exteriores desaparecen y tus fichas en el hexágono central se convierten en piedras grises neutras que sirven de puente."
                 )
                 RuleRow(
                     icon = Icons.Rounded.Public,

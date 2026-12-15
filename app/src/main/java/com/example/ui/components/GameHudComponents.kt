@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.TimerOff
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Icon
@@ -74,6 +76,9 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.game.AnimationSpeed
 import com.example.game.ArcanePower
+import com.example.game.BlitzBonusEvent
+import com.example.game.BlitzEngine
+import com.example.game.BlitzMatchState
 import com.example.game.ChineseCheckersEngine
 import com.example.game.GameMode
 import com.example.game.GameState
@@ -158,9 +163,9 @@ fun GameTopActionBar(
             }
         }
 
-        if (gameMode == GameMode.ARCANE) {
+        if (gameMode == GameMode.ARCANE || gameMode == GameMode.BLITZ) {
             GameModeBadgePill(
-                gameMode = GameMode.ARCANE,
+                gameMode = gameMode,
                 compact = true
             )
         }
@@ -489,7 +494,9 @@ fun PlayersProgressStrip(
     isNetworked: Boolean,
     boardTheme: BoardVisualTheme,
     pieceStyle: PieceStyle,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    blitzClocksBySlot: Map<Int, Int> = emptyMap(),
+    activeBlitzBonus: BlitzBonusEvent? = null
 ) {
     val pulse = rememberInfiniteTransition(label = "turn_pip_pulse")
     val pipScale by pulse.animateFloat(
@@ -517,6 +524,7 @@ fun PlayersProgressStrip(
 
     val indexedPlayers = game.players.mapIndexed { idx, player -> idx to player }
     val rows = indexedPlayers.chunked(columns)
+    val isBlitz = game.gameMode == GameMode.BLITZ
 
     Column(
         modifier = modifier
@@ -534,6 +542,14 @@ fun PlayersProgressStrip(
                     val progress = ChineseCheckersEngine.progressCount(game, player.corner)
                     val isMe = isNetworked && player.slot == localSlot
                     val arcane = game.arcane
+                    val playerClockSec = if (isBlitz) {
+                        blitzClocksBySlot[player.slot]
+                            ?: game.blitz?.remainingFor(player.slot)
+                            ?: BlitzMatchState.INITIAL_CLOCK_SECONDS
+                    } else {
+                        null
+                    }
+                    val bonusForThisPlayer = activeBlitzBonus?.takeIf { it.playerSlot == player.slot }
                     PlayerProgressCard(
                         player = player,
                         isTurn = isTurn,
@@ -546,6 +562,8 @@ fun PlayersProgressStrip(
                         arcanePowers = arcane?.inventoryFor(player.slot).orEmpty(),
                         hasArcaneShield = arcane?.hasShield(player.slot) == true,
                         isArcaneSkipped = arcane?.isSkipped(player.slot) == true,
+                        blitzClockSeconds = playerClockSec,
+                        blitzBonusSeconds = bonusForThisPlayer?.bonusSeconds,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -570,13 +588,24 @@ private fun PlayerProgressCard(
     arcanePowers: List<ArcanePower> = emptyList(),
     hasArcaneShield: Boolean = false,
     isArcaneSkipped: Boolean = false,
+    blitzClockSeconds: Int? = null,
+    blitzBonusSeconds: Int? = null,
     modifier: Modifier = Modifier
 ) {
     val ui = DamasTheme.palette
     val palette = player.corner.marblePalette()
     val accent = palette.primary
+    val isEliminated = player.isEliminated
+    val isUrgentClock = blitzClockSeconds != null &&
+        !isEliminated &&
+        isTurn &&
+        blitzClockSeconds < BlitzMatchState.URGENT_THRESHOLD_SECONDS
     val borderColor by animateColorAsState(
-        targetValue = if (isTurn) ui.accentBright else ui.accent.copy(alpha = 0.20f),
+        targetValue = when {
+            isUrgentClock -> Color(0xFFFF5252)
+            isTurn -> ui.accentBright
+            else -> ui.accent.copy(alpha = 0.20f)
+        },
         animationSpec = tween(320),
         label = "player_card_border"
     )
@@ -593,13 +622,12 @@ private fun PlayerProgressCard(
         else -> 4.5.dp
     }
 
-    val isSurrendered = player.isSurrendered
     Column(
         modifier = modifier
-            .alpha(if (isSurrendered) 0.56f else 1f)
+            .alpha(if (isEliminated) 0.56f else 1f)
             .clip(shape)
             .background(
-                if (isTurn && !isSurrendered) Brush.verticalGradient(
+                if (isTurn && !isEliminated) Brush.verticalGradient(
                     listOf(
                         accent.copy(alpha = 0.30f),
                         ui.bgCardBottom.copy(alpha = 0.94f)
@@ -612,8 +640,8 @@ private fun PlayerProgressCard(
                 )
             )
             .border(
-                width = if (isTurn && !isSurrendered) 1.5.dp else 1.dp,
-                color = if (isSurrendered) ui.statusError.copy(alpha = 0.32f) else borderColor,
+                width = if (isTurn && !isEliminated) 1.5.dp else 1.dp,
+                color = if (isEliminated) ui.statusError.copy(alpha = 0.32f) else borderColor,
                 shape = shape
             )
             .padding(horizontal = horizPad, vertical = vertPad)
@@ -670,15 +698,15 @@ private fun PlayerProgressCard(
                     1 -> MaterialTheme.typography.labelMedium
                     else -> MaterialTheme.typography.labelSmall
                 }.copy(
-                    textDecoration = if (isSurrendered) TextDecoration.LineThrough else TextDecoration.None
+                    textDecoration = if (isEliminated) TextDecoration.LineThrough else TextDecoration.None
                 ),
-                fontWeight = if (isTurn && !isSurrendered) FontWeight.Bold else FontWeight.Medium,
-                color = if (isSurrendered) ui.textSecondary else ui.textPrimary,
+                fontWeight = if (isTurn && !isEliminated) FontWeight.Bold else FontWeight.Medium,
+                color = if (isEliminated) ui.textSecondary else ui.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            if (compactTier == 0 && !isSurrendered && player.isOnline != null) {
+            if (compactTier == 0 && !isEliminated && player.isOnline != null && blitzClockSeconds == null) {
                 Text(
                     text = if (player.isOnline) "En línea" else "Offline",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
@@ -687,30 +715,34 @@ private fun PlayerProgressCard(
                     maxLines = 1
                 )
             }
-            if (isTurn && !isSurrendered) {
+            if (isTurn && !isEliminated) {
                 Box(
                     modifier = Modifier
                         .size(if (compactTier == 2) 6.dp else 7.dp)
                         .scale(pipScale)
                         .clip(CircleShape)
-                        .background(ui.accentBright)
+                        .background(if (isUrgentClock) Color(0xFFFF5252) else ui.accentBright)
                 )
             }
         }
 
-        if (isSurrendered) {
+        if (isEliminated) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Flag,
+                    imageVector = if (player.isTimedOut) Icons.Rounded.TimerOff else Icons.Rounded.Flag,
                     contentDescription = null,
                     tint = ui.statusError,
                     modifier = Modifier.size(if (compactTier == 2) 11.dp else 13.dp)
                 )
                 Text(
-                    text = if (compactTier == 2) "Retirado" else "Se rindió · Retirado",
+                    text = when {
+                        player.isTimedOut -> "Tiempo agotado"
+                        compactTier == 2 -> "Retirado"
+                        else -> "Se rindió · Retirado"
+                    },
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = if (compactTier == 2) 9.5.sp else 10.5.sp
                     ),
@@ -774,6 +806,25 @@ private fun PlayerProgressCard(
                     color = if (isTurn) ui.accentBright else ui.textSecondary
                 )
             }
+            if (blitzClockSeconds != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    BlitzClockPill(
+                        seconds = blitzClockSeconds,
+                        isActive = isTurn,
+                        pulseScale = pipScale,
+                        compact = compactTier >= 1,
+                        testTag = "blitz_player_clock_${player.slot}"
+                    )
+                    BlitzBonusFloatingTag(
+                        bonusSeconds = blitzBonusSeconds,
+                        compact = compactTier >= 1
+                    )
+                }
+            }
             if (arcanePowers.isNotEmpty() || hasArcaneShield || isArcaneSkipped) {
                 MiniArcaneInventoryRow(
                     powers = arcanePowers,
@@ -782,6 +833,119 @@ private fun PlayerProgressCard(
                     compactTier = compactTier
                 )
             }
+        }
+    }
+}
+
+@Composable
+fun BlitzClockPill(
+    seconds: Int,
+    isActive: Boolean,
+    pulseScale: Float,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    testTag: String = "blitz_clock_pill"
+) {
+    val ui = DamasTheme.palette
+    val safeSec = seconds.coerceAtLeast(0)
+    val isUrgent = safeSec < BlitzMatchState.URGENT_THRESHOLD_SECONDS
+    val tint = when {
+        isUrgent && isActive -> Color(0xFFFF5252)
+        isUrgent -> Color(0xFFFF8A80)
+        isActive -> BlitzGlowAmber
+        else -> ui.textSecondary
+    }
+    val bgColor = when {
+        isUrgent && isActive -> Color(0xFFFF5252).copy(alpha = 0.24f)
+        isActive -> BlitzGlowAmber.copy(alpha = 0.16f)
+        else -> ui.bgCardDeep.copy(alpha = 0.78f)
+    }
+    val borderColor = when {
+        isUrgent && isActive -> Color(0xFFFF5252).copy(alpha = 0.95f)
+        isUrgent -> Color(0xFFFF5252).copy(alpha = 0.50f)
+        isActive -> BlitzGlowAmber.copy(alpha = 0.78f)
+        else -> ui.accent.copy(alpha = 0.24f)
+    }
+    val scale = if (isUrgent && isActive) (0.95f + (pulseScale - 0.85f) * 0.26f) else 1f
+
+    Surface(
+        shape = CircleShape,
+        color = bgColor,
+        border = BorderStroke(if (isActive) 1.2.dp else 0.9.dp, borderColor),
+        modifier = modifier
+            .scale(scale)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                horizontal = if (compact) 6.dp else 8.dp,
+                vertical = if (compact) 2.dp else 3.dp
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.5.dp)
+        ) {
+            Icon(
+                imageVector = if (isActive) Icons.Rounded.Bolt else Icons.Rounded.Timer,
+                contentDescription = "Reloj Relámpago",
+                tint = tint,
+                modifier = Modifier.size(if (compact) 11.dp else 13.dp)
+            )
+            Text(
+                text = BlitzEngine.formatClockMmSs(safeSec),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = if (compact) 10.sp else 11.5.sp,
+                    fontWeight = if (isActive || isUrgent) FontWeight.ExtraBold else FontWeight.SemiBold,
+                    letterSpacing = 0.5.sp
+                ),
+                color = when {
+                    isUrgent -> Color(0xFFFFCDD2)
+                    isActive -> Color(0xFFFFF3CD)
+                    else -> ui.textPrimary.copy(alpha = 0.86f)
+                },
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+fun BlitzBonusFloatingTag(
+    bonusSeconds: Int?,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
+    val visible = bonusSeconds != null && bonusSeconds > 0
+    val floatOffsetY by animateFloatAsState(
+        targetValue = if (visible) -3f else 6f,
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = "blitz_bonus_float_y"
+    )
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(340)),
+        modifier = modifier
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = Color(0xFF1B5E20).copy(alpha = 0.92f),
+            border = BorderStroke(1.dp, Color(0xFF4ADE80)),
+            modifier = Modifier
+                .offset(y = floatOffsetY.dp)
+                .testTag("blitz_bonus_popup")
+        ) {
+            Text(
+                text = "+${bonusSeconds ?: 5}s",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = if (compact) 9.5.sp else 11.sp,
+                    fontWeight = FontWeight.ExtraBold
+                ),
+                color = Color(0xFFB9F6CA),
+                modifier = Modifier.padding(
+                    horizontal = if (compact) 5.5.dp else 7.dp,
+                    vertical = if (compact) 1.5.dp else 2.5.dp
+                )
+            )
         }
     }
 }
@@ -797,21 +961,35 @@ fun TurnStatusDock(
     pieceStyle: PieceStyle,
     modifier: Modifier = Modifier,
     hasLocalSurrendered: Boolean = false,
+    hasLocalTimedOut: Boolean = false,
     displayedArcaneSlot: Int = game.currentPlayer.slot,
     arcaneTargeting: ArcaneTargetingUiState? = null,
     onPowerSlotTapped: (ArcanePower) -> Unit = {},
     onCancelTargeting: () -> Unit = {},
     onShowResult: (() -> Unit)? = null,
-    turnRemainingSeconds: Int? = null
+    turnRemainingSeconds: Int? = null,
+    blitzClocksBySlot: Map<Int, Int> = emptyMap(),
+    activeBlitzBonus: BlitzBonusEvent? = null
 ) {
     val displayPlayer = game.winner ?: game.currentPlayer
     val active = game.currentPlayer
     val accent = displayPlayer.corner.marblePalette().primary
     val validCount = validMoves.size
     val isFinished = game.winner != null || matchEndedWithoutWinner
-    val isPreviewing = !isFinished && !isMyTurn && !hasLocalSurrendered && selectedHole != null
+    val hasLocalEliminated = hasLocalSurrendered || hasLocalTimedOut
+    val isPreviewing = !isFinished && !isMyTurn && !hasLocalEliminated && selectedHole != null
     val hasChainJump = !isFinished && selectedHole != null && validMoves.values.any { it.size > 2 }
-    val hasTurnTimer = game.turnTimerSeconds > 0 && !isFinished && turnRemainingSeconds != null
+    val isBlitzMode = game.gameMode == GameMode.BLITZ
+    val activeBlitzSeconds = if (isBlitzMode) {
+        (blitzClocksBySlot[active.slot]
+            ?: game.blitz?.remainingFor(active.slot)
+            ?: BlitzMatchState.INITIAL_CLOCK_SECONDS).coerceAtLeast(0)
+    } else {
+        null
+    }
+    val hasBlitzClock = isBlitzMode && !isFinished && activeBlitzSeconds != null
+    val isBlitzUrgent = hasBlitzClock && (activeBlitzSeconds ?: 0) < BlitzMatchState.URGENT_THRESHOLD_SECONDS
+    val hasTurnTimer = !isBlitzMode && game.turnTimerSeconds > 0 && !isFinished && turnRemainingSeconds != null
     val safeRemaining = (turnRemainingSeconds ?: game.turnTimerSeconds).coerceIn(0, game.turnTimerSeconds.coerceAtLeast(1))
     val isTimerUrgent = hasTurnTimer && safeRemaining <= 10
 
@@ -835,6 +1013,7 @@ fun TurnStatusDock(
     }
     val subline = when {
         isFinished -> "Jugada final marcada en el tablero · ${game.moveCount} jugadas"
+        hasLocalTimedOut -> "Tiempo agotado · Observando la partida en curso"
         hasLocalSurrendered -> "Te rendiste · Observando la partida en curso"
         isPreviewing && validCount > 0 -> "Vista previa: $validCount movimiento(s) · Espera tu turno"
         isPreviewing -> "Vista previa: canica bloqueada por ahora"
@@ -842,9 +1021,11 @@ fun TurnStatusDock(
         !isMyTurn && active.isOnline == true -> "En línea ahora · Toca tus fichas para ver movimientos"
         !isMyTurn && active.isOnline == false -> "Sin conexión por ahora · Toca tus fichas para ver movimientos"
         !isMyTurn -> "Puedes tocar tus fichas para ver tus movimientos"
+        isBlitzMode && hasChainJump -> "$validCount destino(s) · Encadena saltos hacia tu meta (+5s c/u)"
         hasChainJump -> "$validCount destino(s) · Toca el halo dorado para encadenar saltos"
         selectedHole != null && validCount > 0 -> "$validCount destino(s) disponibles en el tablero"
         selectedHole != null -> "Canica bloqueada, elige otra"
+        isBlitzMode -> "Relámpago · Salta hacia tu meta para ganar +5s (máx +15s)"
         else -> "Toca tus fichas ${active.corner.labelEs.lowercase()} para avanzar o saltar"
     }
     val ui = DamasTheme.palette
@@ -852,7 +1033,7 @@ fun TurnStatusDock(
     val showArcaneDock = game.gameMode == GameMode.ARCANE &&
         game.arcane != null &&
         !isFinished &&
-        !hasLocalSurrendered
+        !hasLocalEliminated
 
     Column(
         modifier = modifier
@@ -1035,6 +1216,25 @@ fun TurnStatusDock(
                     )
                 }
             }
+        } else if (hasBlitzClock) {
+            val dockBlitzSec = activeBlitzSeconds ?: BlitzMatchState.INITIAL_CLOCK_SECONDS
+            val dockPulseScale = 0.85f + ((beaconAlpha - 0.22f) / 0.43f) * 0.37f
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                BlitzClockPill(
+                    seconds = dockBlitzSec,
+                    isActive = true,
+                    pulseScale = dockPulseScale,
+                    compact = false,
+                    testTag = "blitz_dock_clock_badge"
+                )
+                BlitzBonusFloatingTag(
+                    bonusSeconds = activeBlitzBonus?.bonusSeconds,
+                    compact = true
+                )
+            }
         } else if (hasTurnTimer) {
             val mins = safeRemaining / 60
             val secs = safeRemaining % 60
@@ -1087,7 +1287,35 @@ fun TurnStatusDock(
             }
         }
     }
-    if (hasTurnTimer) {
+    if (hasBlitzClock) {
+        val targetFraction = ((activeBlitzSeconds ?: 0).toFloat() / BlitzMatchState.INITIAL_CLOCK_SECONDS.toFloat()).coerceIn(0f, 1f)
+        val animatedFraction by animateFloatAsState(
+            targetValue = targetFraction,
+            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+            label = "blitz_clock_bar_fraction"
+        )
+        val barColors = if (isBlitzUrgent) {
+            listOf(Color(0xFFFF5252), Color(0xFFFF8A65))
+        } else {
+            listOf(BlitzGlowOrange, BlitzGlowAmber)
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.5.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.45f))
+                .testTag("blitz_clock_progress_bar")
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction = animatedFraction)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(Brush.horizontalGradient(barColors))
+            )
+        }
+    } else if (hasTurnTimer) {
         val targetFraction = (safeRemaining.toFloat() / game.turnTimerSeconds.toFloat()).coerceIn(0f, 1f)
         val animatedFraction by animateFloatAsState(
             targetValue = targetFraction,

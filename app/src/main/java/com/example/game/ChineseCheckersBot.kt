@@ -370,7 +370,8 @@ object ChineseCheckersBot {
             }
 
             CpuDifficulty.HARD -> {
-                val topCandidates = candidates.sortedByDescending { it.score }.take(10)
+                val lookaheadWidth = if (state.gameMode == GameMode.BLITZ) 6 else 10
+                val topCandidates = candidates.sortedByDescending { it.score }.take(lookaheadWidth)
                 var bestMove = topCandidates.first().move
                 var bestCombined = Double.NEGATIVE_INFINITY
 
@@ -438,7 +439,8 @@ object ChineseCheckersBot {
             board = board,
             players = listOf(PlayerInfo(slot = playerSlot, name = "CPU", corner = myCorner, isBot = true)),
             gameMode = state.gameMode,
-            arcane = state.arcane
+            arcane = state.arcane,
+            blitz = state.blitz
         )
 
         val runes = state.arcane?.runes.orEmpty()
@@ -496,6 +498,24 @@ object ChineseCheckersBot {
                 }
 
                 val jumpBonus = (path.size - 2).coerceAtLeast(0) * jumpWeight
+                val blitzChainBonus = if (state.gameMode == GameMode.BLITZ) {
+                    val earnedSec = BlitzEngine.computeForwardJumpBonusSeconds(myCorner, path)
+                    if (earnedSec > 0) {
+                        val clockRemaining = state.blitz?.remainingFor(playerSlot)
+                            ?: BlitzMatchState.INITIAL_CLOCK_SECONDS
+                        val urgencyMult = if (clockRemaining <= 45) 1.35 else 1.0
+                        val diffWeight = when (difficulty) {
+                            CpuDifficulty.EASY -> 0.45
+                            CpuDifficulty.MEDIUM -> 0.80
+                            CpuDifficulty.HARD -> 1.05
+                        }
+                        earnedSec * diffWeight * urgencyMult
+                    } else {
+                        0.0
+                    }
+                } else {
+                    0.0
+                }
                 val shoveBonus = if (state.arcane?.shoveJumpActive == true) {
                     countJumpedUnshieldedEnemies(state, myCorner, path) * 4.2
                 } else {
@@ -522,7 +542,8 @@ object ChineseCheckersBot {
 
                 val jitter = if (jitterMax > 0.0) random.nextDouble(0.0, jitterMax) else 0.0
                 val score = progressGain + anchorGain + stragglerBonus +
-                    centerAlignment + enterTargetBonus + jumpBonus + shoveBonus + runeBonus + winBonus + jitter
+                    centerAlignment + enterTargetBonus + jumpBonus + blitzChainBonus +
+                    shoveBonus + runeBonus + winBonus + jitter
 
                 scored.add(
                     ScoredMove(

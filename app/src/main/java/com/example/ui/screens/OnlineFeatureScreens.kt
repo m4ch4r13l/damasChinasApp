@@ -637,6 +637,10 @@ private fun OnlineAuthenticatedContent(
         if (activeRoom != null && activeGame != null) {
             val myPlayer = activeRoom.parsedPlayers.firstOrNull { it.uid == viewModel.currentUserId }
             val endSummary = when {
+                activeRoom.isTimedOutEnd -> {
+                    val timedOut = activeRoom.endedByName?.ifBlank { "Un jugador" } ?: "Un jugador"
+                    "$timedOut agotó su reloj · ¡Victoria por tiempo!"
+                }
                 activeRoom.isResigned -> {
                     val quitter = activeRoom.endedByName?.ifBlank { "Un jugador" } ?: "Un jugador"
                     "$quitter se rindió tras ${activeGame.moveCount} jugadas."
@@ -705,6 +709,7 @@ private fun OnlineAuthenticatedContent(
                 onCastArcanePower = viewModel::castArcanePower,
                 onPlayArcaneEventSound = onPlayArcaneEventSound,
                 turnRemainingSeconds = uiState.turnRemainingSeconds,
+                blitzClocksBySlot = uiState.blitzClocksBySlot,
                 timeoutNotice = uiState.timeoutNotice,
                 showChatAction = true,
                 unreadChatCount = uiState.unreadChatCount,
@@ -1087,10 +1092,12 @@ private fun OnlineLobbyScreen(
                                     gameMode = waitingRoom.parsedGameMode,
                                     compact = false
                                 )
-                                TurnTimerBadgePill(
-                                    turnTimerSeconds = waitingRoom.turnTimer.toInt(),
-                                    compact = false
-                                )
+                                if (waitingRoom.parsedGameMode != GameMode.BLITZ) {
+                                    TurnTimerBadgePill(
+                                        turnTimerSeconds = waitingRoom.turnTimer.toInt(),
+                                        compact = false
+                                    )
+                                }
                             }
                             Text(
                                 text = waitingRoom.roomCode,
@@ -1459,7 +1466,8 @@ private fun OnlineLobbyScreen(
 
                             TurnTimerSelectorCard(
                                 selectedSeconds = state.createTurnTimerSeconds,
-                                onSelectSeconds = { sec -> if (!state.isBusy) onSelectCreateTurnTimerSeconds(sec) }
+                                onSelectSeconds = { sec -> if (!state.isBusy) onSelectCreateTurnTimerSeconds(sec) },
+                                isBlitzMode = state.createGameMode == GameMode.BLITZ
                             )
 
                             RoomVisibilityToggleCard(
@@ -1807,6 +1815,7 @@ private fun OnlineRoomListItem(
         hostRoomReady -> "¡Lista! (${room.totalPlayerCount}/${room.maxPlayers})"
         room.parsedStatus == OnlineRoomStatus.WAITING -> "Esperando (${room.totalPlayerCount}/${room.maxPlayers})"
         room.parsedStatus == OnlineRoomStatus.PLAYING -> if (room.currentTurnUid == currentUserId) "Tu turno" else "En juego"
+        room.isTimedOutEnd -> "Por tiempo"
         room.isResigned -> "Rendición"
         else -> "Finalizada"
     }
@@ -1845,7 +1854,9 @@ private fun OnlineRoomListItem(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 GameModeBadgePill(gameMode = room.parsedGameMode, compact = true)
-                TurnTimerBadgePill(turnTimerSeconds = room.turnTimer.toInt(), compact = true)
+                if (room.parsedGameMode != GameMode.BLITZ) {
+                    TurnTimerBadgePill(turnTimerSeconds = room.turnTimer.toInt(), compact = true)
+                }
                 if (room.parsedStatus == OnlineRoomStatus.WAITING) {
                     Icon(
                         imageVector = if (room.isPublic) Icons.Rounded.Public else Icons.Rounded.Lock,

@@ -511,6 +511,19 @@ fun ChineseCheckersBoardCanvas(
                 }
             }
 
+            // 6c. Relámpago (Blitz) neutral gray stone obstacles (jump-chain bridges in center hexagon)
+            if (gameState.stoneObstacles.isNotEmpty()) {
+                for (stoneCoord in gameState.stoneObstacles) {
+                    if (stoneCoord !in gameState.board) {
+                        val pos = hexToCanvasOffset(stoneCoord, center, scale, rot)
+                        drawBlitzStoneObstacle(
+                            center = pos,
+                            marbleRadius = marbleRadius
+                        )
+                    }
+                }
+            }
+
             // 7. Interactive constellation preview lines for multi-hop chain jumps when a marble is selected
             if (selectedHole != null && validMoves.isNotEmpty()) {
                 val chainDash = PathEffect.dashPathEffect(floatArrayOf(scale * 0.22f, scale * 0.22f))
@@ -583,7 +596,7 @@ fun ChineseCheckersBoardCanvas(
             }
             val shieldedCorners = if (arcaneState != null && arcaneState.shieldedSlots.isNotEmpty()) {
                 gameState.players
-                    .filter { it.slot in arcaneState.shieldedSlots && !it.isSurrendered }
+                    .filter { it.slot in arcaneState.shieldedSlots && !it.isEliminated }
                     .mapTo(hashSetOf()) { it.corner }
             } else {
                 emptySet()

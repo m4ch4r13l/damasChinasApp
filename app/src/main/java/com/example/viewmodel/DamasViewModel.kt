@@ -11,6 +11,7 @@ import com.example.game.AppUiTheme
 import com.example.game.ArcaneEngine
 import com.example.game.ArcanePower
 import com.example.game.ArcanePowerTarget
+import com.example.game.BlitzMatchState
 import com.example.game.BoardColorConfig
 import com.example.game.ChineseCheckersBot
 import com.example.game.ChineseCheckersEngine
@@ -140,6 +141,7 @@ data class DamasUiState(
     // Shared multiplayer lobby
     val lobbyPlayers: List<PlayerInfo> = emptyList(),
     val lobbyActiveCorners: List<StarCorner> = listOf(StarCorner.BOTTOM, StarCorner.TOP),
+    val lobbyGameMode: GameMode = GameMode.CLASSIC,
     val localSlot: Int = 0,
     val isHost: Boolean = true,
 
@@ -153,6 +155,7 @@ data class DamasUiState(
     val matchEndedWithoutWinner: Boolean = false,
     val matchEndSummary: String? = null,
     val turnRemainingSeconds: Int? = null,
+    val blitzClocksBySlot: Map<Int, Int> = emptyMap(),
     val timeoutNotice: String? = null,
     val roomChatMessages: List<RoomChatMessage> = emptyList(),
     val isChatOpen: Boolean = false,
@@ -181,6 +184,7 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
     private var clientSession: RoomClientSession? = null
     private var botTurnJob: Job? = null
     private var turnTimerJob: Job? = null
+    private var blitzClockJob: Job? = null
     private var timeoutNoticeJob: Job? = null
     private var bannerClearJob: Job? = null
     private var animationClearJob: Job? = null
@@ -189,6 +193,7 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
     private var volumePersistJob: Job? = null
     private var updateCheckJob: Job? = null
     private var lastLobbyPlayerCount: Int = 0
+    private var networkMatchSeed: Long = 0L
     private val undoHistory = ArrayDeque<GameState>()
     private var animationSeq = 0
     private var localChatSeq = 0
@@ -571,6 +576,7 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         soundEngine.playMenuTap()
         botTurnJob?.cancel()
         cancelLocalTurnTimer()
+        cancelBlitzClockTimer()
         timeoutNoticeJob?.cancel()
         teardownNetworkSessions()
         lastLobbyPlayerCount = 0
@@ -586,6 +592,7 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                 matchEndedWithoutWinner = false,
                 matchEndSummary = null,
                 turnRemainingSeconds = null,
+                blitzClocksBySlot = emptyMap(),
                 timeoutNotice = null,
                 roomChatMessages = emptyList(),
                 isChatOpen = false,
@@ -642,13 +649,29 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setLocalGameMode(mode: GameMode) {
         soundEngine.playMenuTap()
-        _uiState.update { it.copy(localGameMode = mode) }
+        _uiState.update { state ->
+            state.copy(
+                localGameMode = mode,
+                localTurnTimerSeconds = if (mode == GameMode.BLITZ) 0 else state.localTurnTimerSeconds
+            )
+        }
     }
 
     fun setLocalTurnTimerSeconds(seconds: Int) {
         soundEngine.playMenuTap()
         val normalized = if (seconds == 60) 60 else 0
-        _uiState.update { it.copy(localTurnTimerSeconds = normalized) }
+        _uiState.update { state ->
+            if (state.localGameMode == GameMode.BLITZ) state.copy(localTurnTimerSeconds = 0)
+            else state.copy(localTurnTimerSeconds = normalized)
+        }
+    }
+
+    fun setLobbyGameMode(mode: GameMode) {
+        soundEngine.playMenuTap()
+        _uiState.update { it.copy(lobbyGameMode = mode) }
+        if (_uiState.value.isHost) {
+            hostHub?.setGameMode(mode)
+        }
     }
 
     fun startLocalMatch() {
@@ -674,11 +697,12 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
 
+        val effectiveTurnTimer = if (state.localGameMode == GameMode.BLITZ) 0 else state.localTurnTimerSeconds
         undoHistory.clear()
         val initialGame = ChineseCheckersEngine.createInitialState(
             players = players,
             gameMode = state.localGameMode,
-            turnTimerSeconds = state.localTurnTimerSeconds
+            turnTimerSeconds = effectiveTurnTimer
         )
         val autoRotation = players.first().corner.autoRotationDegrees()
         soundEngine.playRoomConnected()
@@ -696,11 +720,13 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                 canUndo = false,
                 matchEndedWithoutWinner = false,
                 matchEndSummary = null,
-                turnRemainingSeconds = if (state.localTurnTimerSeconds > 0) state.localTurnTimerSeconds else null,
+                turnRemainingSeconds = if (effectiveTurnTimer > 0) effectiveTurnTimer else null,
+                blitzClocksBySlot = initialGame.blitz?.remainingSecondsBySlot.orEmpty(),
                 timeoutNotice = null
             )
         }
         restartLocalTurnTimer()
+        restartBlitzClockTimer()
         maybeScheduleBotTurn()
     }
 
@@ -764,7 +790,8 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
             hostName = hostName,
             transportLabel = "Wi-Fi",
             onEvent = ::handleMultiplayerEvent,
-            hostAvatarId = _uiState.value.playerAvatar.id
+            hostAvatarId = _uiState.value.playerAvatar.id,
+            initialGameMode = _uiState.value.lobbyGameMode
         )
         hostHub = hub
 
@@ -931,7 +958,8 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
             hostName = hostName,
             transportLabel = "Bluetooth",
             onEvent = ::handleMultiplayerEvent,
-            hostAvatarId = _uiState.value.playerAvatar.id
+            hostAvatarId = _uiState.value.playerAvatar.id,
+            initialGameMode = _uiState.value.lobbyGameMode
         )
         hostHub = hub
 
@@ -1140,7 +1168,7 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         if (game.winner != null || ui.matchEndedWithoutWinner) return
         val mySlot = if (ui.sessionMode == SessionMode.LOCAL) game.currentPlayer.slot else ui.localSlot
         val me = game.players.firstOrNull { it.slot == mySlot } ?: game.currentPlayer
-        if (me.isSurrendered) return
+        if (me.isEliminated) return
         applyMatchEnd(actorSlot = me.slot, actorName = me.name, isResign = true)
 
         if (ui.sessionMode != SessionMode.LOCAL) {
@@ -1208,7 +1236,8 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                         gameState = nextGame,
                         selectedHole = keepSelected,
                         validMoves = refreshedMoves,
-                        animatingMarble = null
+                        animatingMarble = null,
+                        blitzClocksBySlot = nextGame.blitz?.remainingSecondsBySlot ?: it.blitzClocksBySlot
                     )
                 }
                 soundEngine.playMatchEnd()
@@ -1219,14 +1248,18 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                         "$quitterName se rindió y se retiró de la partida."
                     }
                 )
-                if (uiBefore.sessionMode == SessionMode.LOCAL && nextGame.currentTurnIndex != game.currentTurnIndex) {
-                    restartLocalTurnTimer()
+                if (nextGame.currentTurnIndex != game.currentTurnIndex) {
+                    if (uiBefore.sessionMode == SessionMode.LOCAL) {
+                        restartLocalTurnTimer()
+                    }
+                    restartBlitzClockTimer()
                 }
                 maybeScheduleBotTurn()
                 return
             }
 
             cancelLocalTurnTimer()
+            cancelBlitzClockTimer()
             val winner = surrenderResult.winner
             _uiState.update {
                 it.copy(
@@ -1248,6 +1281,7 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
             showBanner("$quitterName se rindió.")
         } else {
             cancelLocalTurnTimer()
+            cancelBlitzClockTimer()
             _uiState.update {
                 it.copy(
                     selectedHole = null,
@@ -1270,12 +1304,12 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         if (game.winner != null || ui.matchEndedWithoutWinner) return
         if (ui.sessionMode != SessionMode.LOCAL) {
             val localPlayer = game.players.firstOrNull { it.slot == ui.localSlot }
-            if (localPlayer?.isSurrendered == true) return
+            if (localPlayer?.isEliminated == true) return
         }
 
         val activePlayer = game.currentPlayer
         val isPlayableTurn = when {
-            activePlayer.isBot || activePlayer.isSurrendered -> false
+            activePlayer.isBot || activePlayer.isEliminated -> false
             ui.sessionMode == SessionMode.LOCAL -> true
             else -> activePlayer.slot == ui.localSlot
         }
@@ -1330,9 +1364,9 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         val tappedOwner = game.board[coord]
         val canPreviewOwner = if (tappedOwner != null) {
             if (ui.sessionMode == SessionMode.LOCAL) {
-                game.players.any { !it.isBot && !it.isSurrendered && it.corner == tappedOwner }
+                game.players.any { !it.isBot && !it.isEliminated && it.corner == tappedOwner }
             } else {
-                game.players.firstOrNull { it.slot == ui.localSlot && !it.isSurrendered }?.corner == tappedOwner
+                game.players.firstOrNull { it.slot == ui.localSlot && !it.isEliminated }?.corner == tappedOwner
             }
         } else {
             false
@@ -1374,35 +1408,84 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
     fun castLocalArcanePower(power: ArcanePower, target: ArcanePowerTarget) {
         val ui = _uiState.value
         val game = ui.gameState ?: return
-        if (ui.sessionMode != SessionMode.LOCAL) return
         if (game.winner != null || ui.matchEndedWithoutWinner) return
         if (game.gameMode != GameMode.ARCANE) return
-        if (game.currentPlayer.isBot || game.currentPlayer.isSurrendered) return
+        if (game.currentPlayer.isBot || game.currentPlayer.isEliminated) return
+        if (ui.sessionMode != SessionMode.LOCAL && game.currentPlayer.slot != ui.localSlot) {
+            showBanner("Solo puedes usar poderes en tu turno.", isError = true)
+            return
+        }
 
         val preconditionError = ArcaneEngine.validatePowerPrecondition(game, power)
-        val castResult = ArcaneEngine.applyPower(game, power, target)
+        val deterministicRandom = if (ui.sessionMode != SessionMode.LOCAL) {
+            val actionIdx = (game.arcane?.actionSeq ?: 0) + 1
+            kotlin.random.Random(networkMatchSeed xor (game.moveCount.toLong() * 31L + actionIdx * 997L))
+        } else {
+            kotlin.random.Random.Default
+        }
+        val castResult = ArcaneEngine.applyPower(game, power, target, random = deterministicRandom)
         if (castResult == null) {
             showBanner(preconditionError ?: "No se pudo usar este poder.", isError = true)
             return
         }
         val next = castResult.nextState
 
-        undoHistory.addLast(game)
-        if (undoHistory.size > 25) undoHistory.removeFirst()
+        if (ui.sessionMode == SessionMode.LOCAL) {
+            undoHistory.addLast(game)
+            if (undoHistory.size > 25) undoHistory.removeFirst()
+        }
 
         _uiState.update {
             it.copy(
                 gameState = next,
                 selectedHole = null,
                 validMoves = emptyMap(),
-                canUndo = undoHistory.isNotEmpty()
+                canUndo = ui.sessionMode == SessionMode.LOCAL && undoHistory.isNotEmpty()
             )
+        }
+        if (ui.sessionMode != SessionMode.LOCAL) {
+            if (ui.isHost) {
+                hostHub?.broadcastHostArcaneCast(power, target, game.currentPlayer.slot)
+            } else {
+                clientSession?.sendArcaneCast(power, target)
+            }
         }
         val winner = next.winner
         if (winner != null) {
             cancelLocalTurnTimer()
+            cancelBlitzClockTimer()
             _uiState.update { it.copy(turnRemainingSeconds = null) }
-            if (!winner.isBot) soundEngine.playVictory() else soundEngine.playMatchEnd()
+            val iWon = if (ui.sessionMode == SessionMode.LOCAL) !winner.isBot else winner.slot == ui.localSlot
+            if (iWon) soundEngine.playVictory() else soundEngine.playMatchEnd()
+        } else {
+            soundEngine.playCrystalPop(2)
+        }
+    }
+
+    private fun applyRemoteArcaneCast(actorSlot: Int, power: ArcanePower, target: ArcanePowerTarget) {
+        val ui = _uiState.value
+        val game = ui.gameState ?: return
+        if (game.winner != null || ui.matchEndedWithoutWinner) return
+        if (game.gameMode != GameMode.ARCANE) return
+        if (game.currentPlayer.slot != actorSlot) return
+
+        val actionIdx = (game.arcane?.actionSeq ?: 0) + 1
+        val deterministicRandom = kotlin.random.Random(
+            networkMatchSeed xor (game.moveCount.toLong() * 31L + actionIdx * 997L)
+        )
+        val castResult = ArcaneEngine.applyPower(game, power, target, random = deterministicRandom) ?: return
+        val next = castResult.nextState
+        _uiState.update {
+            it.copy(
+                gameState = next,
+                selectedHole = null,
+                validMoves = emptyMap()
+            )
+        }
+        val winner = next.winner
+        if (winner != null) {
+            val iWon = winner.slot == ui.localSlot
+            if (iWon) soundEngine.playVictory() else soundEngine.playMatchEnd()
         } else {
             soundEngine.playCrystalPop(2)
         }
@@ -1419,22 +1502,45 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                 selectedHole = null,
                 validMoves = emptyMap(),
                 animatingMarble = null,
-                canUndo = undoHistory.isNotEmpty()
+                canUndo = undoHistory.isNotEmpty(),
+                blitzClocksBySlot = previous.blitz?.remainingSecondsBySlot.orEmpty()
             )
         }
         restartLocalTurnTimer()
+        restartBlitzClockTimer()
     }
 
     private fun executeMove(
         from: HexCoord,
         to: HexCoord,
         path: List<HexCoord>?,
-        broadcastToNetwork: Boolean
+        broadcastToNetwork: Boolean,
+        remoteRemainingClockSeconds: Int? = null
     ) {
         val ui = _uiState.value
         val current = ui.gameState ?: return
         val movingCorner = current.board[from] ?: return
-        val next = ChineseCheckersEngine.applyMove(current, from, to, path) ?: return
+        val activeSlot = current.currentPlayer.slot
+        val activeRemainingBeforeMove: Int? = if (current.gameMode == GameMode.BLITZ) {
+            remoteRemainingClockSeconds
+                ?: ui.blitzClocksBySlot[activeSlot]
+                ?: current.blitz?.remainingFor(activeSlot)
+        } else {
+            null
+        }
+        val deterministicRandom = if (ui.sessionMode != SessionMode.LOCAL) {
+            kotlin.random.Random(networkMatchSeed xor ((current.moveCount.toLong() + 1L) * 1_000_003L))
+        } else {
+            kotlin.random.Random.Default
+        }
+        val next = ChineseCheckersEngine.applyMove(
+            state = current,
+            from = from,
+            to = to,
+            providedPath = path,
+            random = deterministicRandom,
+            activeRemainingSecondsBeforeMove = activeRemainingBeforeMove
+        ) ?: return
         val appliedPath = next.lastMove?.path ?: listOf(from, to)
 
         val wasOtherPlayerMove = current.currentPlayer.isBot ||
@@ -1448,7 +1554,12 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         val moveAnimId = ++animationSeq
         val hopCount = (appliedPath.size - 1).coerceAtLeast(1)
         val shouldAnimate = ui.animationsEnabled && appliedPath.size >= 2
-        val estimatedAnimMs = if (shouldAnimate) ui.animationSpeed.totalDurationMs(hopCount) else 0L
+        val effectiveAnimSpeed = if (current.gameMode == GameMode.BLITZ && current.currentPlayer.isBot) {
+            AnimationSpeed.FAST
+        } else {
+            ui.animationSpeed
+        }
+        val estimatedAnimMs = if (shouldAnimate) effectiveAnimSpeed.totalDurationMs(hopCount) else 0L
 
         // Preserve and dynamically refresh any off-turn preview selection when another player moves
         val preservedSelected = if (wasOtherPlayerMove && next.winner == null) ui.selectedHole else null
@@ -1469,7 +1580,8 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                     path = appliedPath,
                     moveId = moveAnimId
                 ),
-                canUndo = ui.sessionMode == SessionMode.LOCAL && undoHistory.isNotEmpty()
+                canUndo = ui.sessionMode == SessionMode.LOCAL && undoHistory.isNotEmpty(),
+                blitzClocksBySlot = next.blitz?.remainingSecondsBySlot ?: it.blitzClocksBySlot
             )
         }
 
@@ -1477,14 +1589,26 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
 
         if (broadcastToNetwork) {
             if (ui.isHost) {
-                hostHub?.broadcastHostMove(from, to, appliedPath, current.currentPlayer.slot)
+                hostHub?.broadcastHostMove(
+                    from = from,
+                    to = to,
+                    path = appliedPath,
+                    playerSlot = current.currentPlayer.slot,
+                    remainingClockSeconds = activeRemainingBeforeMove
+                )
             } else {
-                clientSession?.sendMove(from, to, appliedPath)
+                clientSession?.sendMove(
+                    from = from,
+                    to = to,
+                    path = appliedPath,
+                    remainingClockSeconds = activeRemainingBeforeMove
+                )
             }
         }
 
         if (next.winner != null) {
             cancelLocalTurnTimer()
+            cancelBlitzClockTimer()
             _uiState.update { it.copy(turnRemainingSeconds = null) }
             val winner = next.winner
             val isLocalVictory = when {
@@ -1496,8 +1620,13 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                 if (isLocalVictory) soundEngine.playVictory() else soundEngine.playMatchEnd()
             }
         } else {
-            if (ui.sessionMode == SessionMode.LOCAL && next.currentTurnIndex != current.currentTurnIndex) {
-                restartLocalTurnTimer()
+            if (next.currentTurnIndex != current.currentTurnIndex) {
+                if (ui.sessionMode == SessionMode.LOCAL) {
+                    restartLocalTurnTimer()
+                }
+                if (next.gameMode == GameMode.BLITZ) {
+                    restartBlitzClockTimer()
+                }
             }
             maybeScheduleBotTurn(extraDelayMs = estimatedAnimMs)
         }
@@ -1531,10 +1660,17 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value
         val game = state.gameState ?: return
         if (game.winner != null) return
-        if (!game.currentPlayer.isBot) return
+        if (!game.currentPlayer.isBot || game.currentPlayer.isEliminated) return
+
+        // In Relámpago (Blitz), bots react briskly (< 0.8s total) to keep the fast pace
+        val thinkDelayMs = if (game.gameMode == GameMode.BLITZ) {
+            (extraDelayMs.coerceAtMost(320L) + 260L).coerceAtMost(620L)
+        } else {
+            extraDelayMs + 340L
+        }
 
         botTurnJob = viewModelScope.launch(Dispatchers.Default) {
-            delay(extraDelayMs + 340L)
+            delay(thinkDelayMs)
             var workingState = _uiState.value.gameState ?: return@launch
             if (workingState.winner != null || !workingState.currentPlayer.isBot) return@launch
 
@@ -1602,6 +1738,7 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             lobbyPlayers = event.players,
                             lobbyActiveCorners = event.activeCorners,
+                            lobbyGameMode = event.gameMode,
                             localSlot = event.localSlot,
                             isHost = event.isHost
                         )
@@ -1609,11 +1746,11 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 is MultiplayerEvent.MatchStarted -> {
                     soundEngine.playRoomConnected()
-                    startNetworkedBoard(event.players)
+                    startNetworkedBoard(event.players, event.gameMode, event.seed)
                 }
                 is MultiplayerEvent.MatchRematch -> {
                     soundEngine.playRoomConnected()
-                    startNetworkedBoard(event.players)
+                    startNetworkedBoard(event.players, event.gameMode, event.seed)
                     showBanner("¡Nueva partida iniciada!")
                 }
                 is MultiplayerEvent.RemoteMoveReceived -> {
@@ -1621,7 +1758,23 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                         from = event.move.from,
                         to = event.move.to,
                         path = event.move.path.takeIf { it.size >= 2 },
+                        broadcastToNetwork = false,
+                        remoteRemainingClockSeconds = event.move.remainingClockSeconds
+                    )
+                }
+                is MultiplayerEvent.BlitzTimeoutReceived -> {
+                    applyBlitzClockTimeout(
+                        expectedMoveCount = null,
+                        expectedTurnIndex = null,
+                        timedOutSlot = event.timedOutSlot,
                         broadcastToNetwork = false
+                    )
+                }
+                is MultiplayerEvent.ArcaneCastReceived -> {
+                    applyRemoteArcaneCast(
+                        actorSlot = event.actorSlot,
+                        power = event.power,
+                        target = event.target
                     )
                 }
                 is MultiplayerEvent.MatchEnded -> {
@@ -1645,6 +1798,7 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                     showBanner(event.message, isError = event.isError)
                 }
                 is MultiplayerEvent.Disconnected -> {
+                    cancelBlitzClockTimer()
                     teardownNetworkSessions()
                     _uiState.update { state ->
                         val fallbackScreen = when (state.sessionMode) {
@@ -1656,6 +1810,7 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                         state.copy(
                             screen = fallbackScreen,
                             gameState = null,
+                            blitzClocksBySlot = emptyMap(),
                             roomChatMessages = emptyList(),
                             isChatOpen = false,
                             unreadChatCount = 0,
@@ -1673,12 +1828,22 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun startNetworkedBoard(players: List<PlayerInfo>) {
+    private fun startNetworkedBoard(
+        players: List<PlayerInfo>,
+        gameMode: GameMode = GameMode.CLASSIC,
+        seed: Long = 0L
+    ) {
         if (players.size < 2) return
+        networkMatchSeed = seed
         val localSlot = _uiState.value.localSlot
         val myPlayer = players.firstOrNull { it.slot == localSlot } ?: players.first()
         val autoRotation = myPlayer.corner.autoRotationDegrees()
-        val initialGame = ChineseCheckersEngine.createInitialState(players)
+        val initialGame = ChineseCheckersEngine.createInitialState(
+            players = players,
+            gameMode = gameMode,
+            turnTimerSeconds = 0,
+            random = kotlin.random.Random(seed)
+        )
 
         _uiState.update {
             it.copy(
@@ -1691,11 +1856,15 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                 canUndo = false,
                 matchEndedWithoutWinner = false,
                 matchEndSummary = null,
+                turnRemainingSeconds = null,
+                blitzClocksBySlot = initialGame.blitz?.remainingSecondsBySlot.orEmpty(),
+                timeoutNotice = null,
                 roomChatMessages = emptyList(),
                 isChatOpen = false,
                 unreadChatCount = 0
             )
         }
+        restartBlitzClockTimer()
     }
 
     private fun restartLocalTurnTimer() {
@@ -1705,6 +1874,7 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         if (
             ui.sessionMode != SessionMode.LOCAL ||
             game == null ||
+            game.gameMode == GameMode.BLITZ ||
             game.winner != null ||
             ui.matchEndedWithoutWinner ||
             game.turnTimerSeconds <= 0
@@ -1763,6 +1933,185 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         turnTimerJob = null
     }
 
+    private fun restartBlitzClockTimer() {
+        cancelBlitzClockTimer()
+        val ui = _uiState.value
+        val game = ui.gameState
+        if (
+            game == null ||
+            game.gameMode != GameMode.BLITZ ||
+            game.winner != null ||
+            ui.matchEndedWithoutWinner
+        ) {
+            return
+        }
+        val blitz = game.blitz ?: BlitzMatchState.createInitial(game.players)
+        val activeSlot = game.currentPlayer.slot
+        val startSec = blitz.remainingFor(activeSlot)
+        val expectedMoveCount = game.moveCount
+        val expectedTurnIndex = game.currentTurnIndex
+
+        _uiState.update { state ->
+            state.copy(blitzClocksBySlot = blitz.remainingSecondsBySlot)
+        }
+
+        if (startSec <= 0) {
+            val shouldAct = ui.sessionMode == SessionMode.LOCAL ||
+                activeSlot == ui.localSlot ||
+                ui.isHost
+            if (shouldAct) {
+                applyBlitzClockTimeout(
+                    expectedMoveCount = expectedMoveCount,
+                    expectedTurnIndex = expectedTurnIndex,
+                    timedOutSlot = activeSlot,
+                    broadcastToNetwork = ui.sessionMode != SessionMode.LOCAL
+                )
+            }
+            return
+        }
+
+        blitzClockJob = viewModelScope.launch {
+            val deadlineMs = System.currentTimeMillis() + startSec * 1000L
+            while (true) {
+                val remMs = deadlineMs - System.currentTimeMillis()
+                val remSec = kotlin.math.ceil(remMs / 1000.0).toInt().coerceIn(0, startSec)
+                _uiState.update { state ->
+                    if (state.blitzClocksBySlot[activeSlot] != remSec) {
+                        state.copy(blitzClocksBySlot = state.blitzClocksBySlot + (activeSlot to remSec))
+                    } else {
+                        state
+                    }
+                }
+                if (remMs <= 0L) {
+                    val currentUi = _uiState.value
+                    when {
+                        currentUi.sessionMode == SessionMode.LOCAL -> {
+                            applyBlitzClockTimeout(
+                                expectedMoveCount = expectedMoveCount,
+                                expectedTurnIndex = expectedTurnIndex,
+                                timedOutSlot = activeSlot,
+                                broadcastToNetwork = false
+                            )
+                        }
+                        activeSlot == currentUi.localSlot -> {
+                            applyBlitzClockTimeout(
+                                expectedMoveCount = expectedMoveCount,
+                                expectedTurnIndex = expectedTurnIndex,
+                                timedOutSlot = activeSlot,
+                                broadcastToNetwork = true
+                            )
+                        }
+                        currentUi.isHost -> {
+                            // Host failover if a remote peer froze at 00:00
+                            delay(1_500L)
+                            applyBlitzClockTimeout(
+                                expectedMoveCount = expectedMoveCount,
+                                expectedTurnIndex = expectedTurnIndex,
+                                timedOutSlot = activeSlot,
+                                broadcastToNetwork = true
+                            )
+                        }
+                    }
+                    break
+                }
+                delay(200L)
+            }
+        }
+    }
+
+    private fun applyBlitzClockTimeout(
+        expectedMoveCount: Int?,
+        expectedTurnIndex: Int?,
+        timedOutSlot: Int,
+        broadcastToNetwork: Boolean
+    ) {
+        val ui = _uiState.value
+        val game = ui.gameState ?: return
+        if (game.gameMode != GameMode.BLITZ || game.winner != null || ui.matchEndedWithoutWinner) return
+        if (expectedMoveCount != null && game.moveCount != expectedMoveCount) return
+        if (expectedTurnIndex != null && game.currentTurnIndex != expectedTurnIndex) return
+
+        val res = ChineseCheckersEngine.applyBlitzTimeout(game, timedOutSlot) ?: return
+        botTurnJob?.cancel()
+
+        if (broadcastToNetwork && ui.sessionMode != SessionMode.LOCAL) {
+            if (ui.isHost) {
+                hostHub?.broadcastHostBlitzTimeout(timedOutSlot, res.timedOutPlayer.name)
+            } else {
+                clientSession?.sendBlitzTimeout(timedOutSlot, res.timedOutPlayer.name)
+            }
+        }
+
+        if (ui.sessionMode != SessionMode.LOCAL) {
+            val chatText = if (res.matchEnded) {
+                "⏱️ ${res.timedOutPlayer.name} se quedó sin tiempo. ¡${res.winner?.name ?: "Rival"} gana por tiempo!"
+            } else {
+                val stoneMsg = if (res.convertedStoneCount > 0) {
+                    " (${res.convertedStoneCount} piedra(s) neutrales en el centro)"
+                } else {
+                    ""
+                }
+                "⏱️ ${res.timedOutPlayer.name} se quedó sin tiempo y fue eliminado$stoneMsg."
+            }
+            appendLocalChatMessage(
+                senderSlot = res.timedOutPlayer.slot,
+                senderName = res.timedOutPlayer.name,
+                senderCornerId = res.timedOutPlayer.corner.id,
+                senderAvatarId = res.timedOutPlayer.avatarId,
+                text = chatText,
+                countAsUnread = true
+            )
+        }
+
+        val nextGame = res.nextState
+        if (res.matchEnded) {
+            cancelBlitzClockTimer()
+            val winner = res.winner
+            _uiState.update {
+                it.copy(
+                    gameState = nextGame,
+                    selectedHole = null,
+                    validMoves = emptyMap(),
+                    animatingMarble = null,
+                    blitzClocksBySlot = nextGame.blitz?.remainingSecondsBySlot.orEmpty(),
+                    matchEndedWithoutWinner = winner == null,
+                    matchEndSummary = "${res.timedOutPlayer.name} agotó su reloj · ¡Victoria por tiempo!"
+                )
+            }
+            val iWon = winner != null && (
+                (ui.sessionMode == SessionMode.LOCAL && !winner.isBot) ||
+                    (ui.sessionMode != SessionMode.LOCAL && winner.slot == ui.localSlot)
+                )
+            if (iWon) soundEngine.playVictory() else soundEngine.playMatchEnd()
+            showTimeoutNotice("⏱️ ${res.timedOutPlayer.name} se quedó sin tiempo")
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                gameState = nextGame,
+                selectedHole = null,
+                validMoves = emptyMap(),
+                animatingMarble = null,
+                blitzClocksBySlot = nextGame.blitz?.remainingSecondsBySlot.orEmpty()
+            )
+        }
+        soundEngine.playMatchEnd()
+        val stoneDetail = if (res.convertedStoneCount > 0) {
+            " · ${res.convertedStoneCount} piedra(s) en el centro"
+        } else {
+            ""
+        }
+        showTimeoutNotice("⏱️ Tiempo agotado · ${res.timedOutPlayer.name} eliminado$stoneDetail")
+        restartBlitzClockTimer()
+        maybeScheduleBotTurn()
+    }
+
+    private fun cancelBlitzClockTimer() {
+        blitzClockJob?.cancel()
+        blitzClockJob = null
+    }
+
     private fun showTimeoutNotice(text: String) {
         timeoutNoticeJob?.cancel()
         _uiState.update { it.copy(timeoutNotice = text) }
@@ -1800,6 +2149,7 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         super.onCleared()
         botTurnJob?.cancel()
         cancelLocalTurnTimer()
+        cancelBlitzClockTimer()
         timeoutNoticeJob?.cancel()
         teardownNetworkSessions()
         soundEngine.release()

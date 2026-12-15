@@ -438,3 +438,84 @@ fun DrawScope.drawArcaneDecoyPiece(
         center = center
     )
 }
+
+/**
+ * Draws a neutral sculpted gray granite stone obstacle left in the 61-hole center hexagon
+ * when a player runs out of time in a 3+ player Relámpago (Blitz) match.
+ * Belongs to no player, cannot be moved, and serves as a jump-chain bridge.
+ */
+fun DrawScope.drawBlitzStoneObstacle(
+    center: Offset,
+    marbleRadius: Float
+) {
+    val r = marbleRadius * 0.96f
+    // Grounded dark drop shadow
+    drawCircle(
+        color = Color.Black.copy(alpha = 0.50f),
+        radius = r * 0.96f,
+        center = center + Offset(r * 0.14f, r * 0.22f)
+    )
+
+    // Chiseled matte granite spherical body
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color(0xFFB0BEC5),
+                Color(0xFF78909C),
+                Color(0xFF455A64),
+                Color(0xFF263238)
+            ),
+            center = center - Offset(r * 0.28f, r * 0.30f),
+            radius = r * 1.30f
+        ),
+        radius = r,
+        center = center
+    )
+
+    // Subtle carved hexagonal rock facet inset
+    val rockFacet = Path()
+    for (i in 0 until 6) {
+        val angle = (15.0 + i * 60.0) * (PI / 180.0)
+        val x = center.x + (r * 0.56f * cos(angle)).toFloat()
+        val y = center.y + (r * 0.56f * sin(angle)).toFloat()
+        if (i == 0) rockFacet.moveTo(x, y) else rockFacet.lineTo(x, y)
+    }
+    rockFacet.close()
+    drawPath(
+        path = rockFacet,
+        color = Color(0xFFCFD8DC).copy(alpha = 0.22f),
+        style = Stroke(width = (r * 0.10f).coerceAtLeast(1f))
+    )
+
+    // Subtle mineral fissure line so stone reads clearly as rock rather than a metallic marble
+    drawLine(
+        color = Color(0xFF1C262B).copy(alpha = 0.55f),
+        start = center + Offset(-r * 0.34f, -r * 0.08f),
+        end = center + Offset(r * 0.06f, r * 0.18f),
+        strokeWidth = (r * 0.09f).coerceAtLeast(1f),
+        cap = StrokeCap.Round
+    )
+    drawLine(
+        color = Color(0xFF1C262B).copy(alpha = 0.50f),
+        start = center + Offset(r * 0.06f, r * 0.18f),
+        end = center + Offset(r * 0.38f, -r * 0.12f),
+        strokeWidth = (r * 0.08f).coerceAtLeast(0.9f),
+        cap = StrokeCap.Round
+    )
+
+    // Muted pewter outer rim
+    drawCircle(
+        color = Color(0xFFCFD8DC).copy(alpha = 0.58f),
+        radius = r * 0.96f,
+        center = center,
+        style = Stroke(width = (r * 0.11f).coerceAtLeast(1.1f))
+    )
+
+    // Soft matte mineral highlight
+    drawCircle(
+        color = Color.White.copy(alpha = 0.30f),
+        radius = r * 0.22f,
+        center = center - Offset(r * 0.28f, r * 0.28f)
+    )
+}
+

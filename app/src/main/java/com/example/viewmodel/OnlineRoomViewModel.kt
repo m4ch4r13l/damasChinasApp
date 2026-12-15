@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.game.ArcaneEngine
 import com.example.game.ArcanePower
 import com.example.game.ArcanePowerTarget
+import com.example.game.BlitzMatchState
 import com.example.game.BoardColorConfig
 import com.example.game.ChineseCheckersBot
 import com.example.game.ChineseCheckersEngine
@@ -107,6 +108,7 @@ data class OnlineFeatureUiState(
     val hasAutoRotatedForRoom: String? = null,
     val animatingMarble: AnimatingMarble? = null,
     val turnRemainingSeconds: Int? = null,
+    val blitzClocksBySlot: Map<Int, Int> = emptyMap(),
     val timeoutNotice: String? = null,
     val chatMessages: List<RoomChatMessage> = emptyList(),
     val isChatOpen: Boolean = false,
@@ -339,7 +341,7 @@ class OnlineRoomViewModel(
     }
 
     private fun maybeScheduleBackgroundBotTurn(room: OnlineRoom) {
-        if (currentUserId !in room.memberUids || room.isMemberSurrendered(currentUserId) || !room.isCurrentTurnBot) return
+        if (currentUserId !in room.memberUids || room.isMemberEliminated(currentUserId) || !room.isCurrentTurnBot) return
         val key = "${room.roomCode}:${room.moveCount}:${room.currentTurnUid}"
         if (backgroundBotJobs[room.roomCode]?.isActive == true) return
         val delayMs = computeBotFailoverDelayMs(room, isInsideActiveRoom = false)
@@ -351,7 +353,7 @@ class OnlineRoomViewModel(
                 latest.parsedStatus != OnlineRoomStatus.PLAYING ||
                 latest.moveCount != room.moveCount ||
                 latest.currentTurnUid != room.currentTurnUid ||
-                latest.isMemberSurrendered(currentUserId) ||
+                latest.isMemberEliminated(currentUserId) ||
                 !latest.isCurrentTurnBot
             ) {
                 return@launch
@@ -366,17 +368,18 @@ class OnlineRoomViewModel(
 
     private fun computeBotFailoverDelayMs(room: OnlineRoom, isInsideActiveRoom: Boolean): Long {
         val baseOffset = if (isInsideActiveRoom) 0L else 1_200L
+        val thinkBase = if (room.parsedGameMode == GameMode.BLITZ) 320L else ONLINE_BOT_THINK_DELAY_MS
         if (room.hostUid == currentUserId) {
-            return ONLINE_BOT_THINK_DELAY_MS + baseOffset
+            return thinkBase + baseOffset
         }
         val hostOnline = room.isMemberOnline(room.hostUid)
         val guestOrder = room.guestUids.indexOf(currentUserId).coerceAtLeast(0)
         return if (!hostOnline) {
             // Host is offline or closed the app -> guest takes over promptly!
-            900L + (guestOrder * 450L) + baseOffset
+            (if (room.parsedGameMode == GameMode.BLITZ) 550L else 900L) + (guestOrder * 450L) + baseOffset
         } else {
             // Host appears online -> give host a short lead window, then fail over automatically if host closed the app.
-            2_400L + (guestOrder * 500L) + baseOffset
+            (if (room.parsedGameMode == GameMode.BLITZ) 1_600L else 2_400L) + (guestOrder * 500L) + baseOffset
         }
     }
 
@@ -511,7 +514,8 @@ class OnlineRoomViewModel(
                     selectedHole = null,
                     validMoves = emptyMap(),
                     animatingMarble = null,
-                    turnRemainingSeconds = null
+                    turnRemainingSeconds = null,
+                    blitzClocksBySlot = emptyMap()
                 )
             }
             showBanner("El anfitrión cerró la sala.")
@@ -527,7 +531,7 @@ class OnlineRoomViewModel(
             timeoutBaselineRoomCode = null
             lastObservedTimeoutCount = 0L
             submittedTimeoutKey = null
-            _uiState.update { it.copy(activeRoom = null, turnRemainingSeconds = null) }
+            _uiState.update { it.copy(activeRoom = null, turnRemainingSeconds = null, blitzClocksBySlot = emptyMap()) }
             return
         }
 
@@ -537,10 +541,14 @@ class OnlineRoomViewModel(
         } else if (room.timeoutCount > lastObservedTimeoutCount) {
             lastObservedTimeoutCount = room.timeoutCount
             val who = room.lastTimeoutName?.takeIf { it.isNotBlank() }
-            showTimeoutNotice(
+            val notice = if (room.parsedGameMode == GameMode.BLITZ) {
+                if (who != null) "⏱️ Tiempo agotado · $who eliminado"
+                else "⏱️ Tiempo agotado"
+            } else {
                 if (who != null) "Tiempo agotado · Turno de $who saltado"
                 else "Tiempo agotado · Turno saltado"
-            )
+            }
+            showTimeoutNotice(notice)
         }
 
         if (surrenderedBaselineRoomCode != room.roomCode) {
@@ -590,12 +598,12 @@ class OnlineRoomViewModel(
 
         val myPlayerRecord = room.parsedPlayers.firstOrNull { it.uid == currentUserId }
         val myCorner = myPlayerRecord?.let { StarCorner.fromId(it.cornerId.toInt()) }
-        val isLocalSurrendered = room.isMemberSurrendered(currentUserId)
+        val isLocalEliminated = room.isMemberEliminated(currentUserId)
 
         _uiState.update { state ->
             val keepSelected = if (
                 room.parsedStatus == OnlineRoomStatus.PLAYING &&
-                !isLocalSurrendered &&
+                !isLocalEliminated &&
                 gameState != null &&
                 gameState.winner == null &&
                 myCorner != null &&
@@ -616,13 +624,19 @@ class OnlineRoomViewModel(
             } else {
                 emptyMap()
             }
+            val initialBlitzClocks = if (room.parsedGameMode == GameMode.BLITZ) {
+                gameState?.blitz?.remainingSecondsBySlot.orEmpty()
+            } else {
+                emptyMap()
+            }
             state.copy(
                 activeRoom = room,
                 boardRotationDegrees = nextRotation,
                 hasAutoRotatedForRoom = rotatedRoom,
                 animatingMarble = nextAnim,
                 selectedHole = keepSelected,
-                validMoves = refreshedMoves
+                validMoves = refreshedMoves,
+                blitzClocksBySlot = if (room.parsedGameMode == GameMode.BLITZ) initialBlitzClocks else emptyMap()
             )
         }
         syncPresenceHeartbeat()
@@ -639,11 +653,19 @@ class OnlineRoomViewModel(
     }
 
     fun selectCreateGameMode(mode: GameMode) {
-        _uiState.update { it.copy(createGameMode = mode) }
+        _uiState.update { state ->
+            state.copy(
+                createGameMode = mode,
+                createTurnTimerSeconds = if (mode == GameMode.BLITZ) 0 else state.createTurnTimerSeconds
+            )
+        }
     }
 
     fun selectCreateTurnTimerSeconds(seconds: Int) {
-        _uiState.update { it.copy(createTurnTimerSeconds = if (seconds == 60) 60 else 0) }
+        _uiState.update { state ->
+            if (state.createGameMode == GameMode.BLITZ) state.copy(createTurnTimerSeconds = 0)
+            else state.copy(createTurnTimerSeconds = if (seconds == 60) 60 else 0)
+        }
     }
 
     fun selectPublicFilterPlayers(playerCount: Int?) {
@@ -1047,6 +1069,7 @@ class OnlineRoomViewModel(
                 animatingMarble = null,
                 hasAutoRotatedForRoom = null,
                 turnRemainingSeconds = null,
+                blitzClocksBySlot = emptyMap(),
                 timeoutNotice = null
             )
         }
@@ -1080,6 +1103,7 @@ class OnlineRoomViewModel(
                 animatingMarble = null,
                 hasAutoRotatedForRoom = null,
                 turnRemainingSeconds = null,
+                blitzClocksBySlot = emptyMap(),
                 timeoutNotice = null
             )
         }
@@ -1136,7 +1160,7 @@ class OnlineRoomViewModel(
             room == null ||
             room.parsedStatus != OnlineRoomStatus.PLAYING ||
             currentUserId !in room.memberUids ||
-            room.isMemberSurrendered(currentUserId) ||
+            room.isMemberEliminated(currentUserId) ||
             !room.isCurrentTurnBot
         ) {
             cancelOnlineBotTurn()
@@ -1168,7 +1192,7 @@ class OnlineRoomViewModel(
                 latestRoom.currentTurnUid != room.currentTurnUid ||
                 (latestRoom.parsedArcaneState?.actionSeq ?: 0) != arcaneSeq ||
                 latestRoom.parsedStatus != OnlineRoomStatus.PLAYING ||
-                latestRoom.isMemberSurrendered(currentUserId) ||
+                latestRoom.isMemberEliminated(currentUserId) ||
                 !latestRoom.isCurrentTurnBot
             ) {
                 return@launch
@@ -1221,11 +1245,20 @@ class OnlineRoomViewModel(
                 )
             } ?: return@launch
 
+            val botBlitzRemaining = if (gameState.gameMode == GameMode.BLITZ) {
+                val activeSlot = gameState.currentPlayer.slot
+                (_uiState.value.blitzClocksBySlot[activeSlot] ?: gameState.blitz?.remainingFor(activeSlot) ?: BlitzMatchState.INITIAL_CLOCK_SECONDS)
+                    .coerceAtLeast(1)
+            } else {
+                null
+            }
+
             val nextState = ChineseCheckersEngine.applyMove(
-                gameState,
-                bestMove.from,
-                bestMove.to,
-                bestMove.path
+                state = gameState,
+                from = bestMove.from,
+                to = bestMove.to,
+                providedPath = bestMove.path,
+                activeRemainingSecondsBeforeMove = botBlitzRemaining
             ) ?: return@launch
             val appliedMove = nextState.lastMove ?: return@launch
 
@@ -1258,11 +1291,86 @@ class OnlineRoomViewModel(
     }
 
     private fun syncOnlineTurnTimer(room: OnlineRoom?) {
-        if (
-            room == null ||
-            room.parsedStatus != OnlineRoomStatus.PLAYING ||
-            room.turnTimer <= 0L
-        ) {
+        if (room == null || room.parsedStatus != OnlineRoomStatus.PLAYING) {
+            cancelOnlineTurnTimer()
+            _uiState.update { state ->
+                if (state.turnRemainingSeconds != null) state.copy(turnRemainingSeconds = null) else state
+            }
+            return
+        }
+
+        // Mode 1: Relámpago (Blitz) global chess clock per player
+        if (room.parsedGameMode == GameMode.BLITZ) {
+            val game = room.toGameState() ?: return
+            val blitz = game.blitz ?: BlitzMatchState.createInitial(game.players)
+            val activeSlot = game.currentPlayer.slot
+            val storedActiveSec = blitz.remainingFor(activeSlot)
+            val turnKey = "blitz:${room.roomCode}:${room.moveCount}:${room.currentTurnIndex}:${room.timeoutCount}"
+            if (localTurnFallbackKey != turnKey) {
+                localTurnFallbackKey = turnKey
+                localTurnStartedFallbackMs = System.currentTimeMillis()
+            }
+            val rawStartMs = (room.turnStartedAt ?: room.updatedAt)?.toDate()?.time ?: localTurnStartedFallbackMs
+            val nowMs = System.currentTimeMillis()
+            val startedAtMs = if (rawStartMs > nowMs + 5_000L) nowMs else rawStartMs
+            val totalMs = storedActiveSec * 1000L
+
+            cancelOnlineTurnTimer()
+            _uiState.update { state ->
+                state.copy(
+                    turnRemainingSeconds = null,
+                    blitzClocksBySlot = blitz.remainingSecondsBySlot
+                )
+            }
+
+            onlineTurnTimerJob = viewModelScope.launch {
+                while (isActive) {
+                    val elapsedMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(0L)
+                    val remMs = (totalMs - elapsedMs).coerceAtLeast(0L)
+                    val remSec = kotlin.math.ceil(remMs / 1000.0).toInt().coerceIn(0, storedActiveSec)
+                    _uiState.update { state ->
+                        if (state.blitzClocksBySlot[activeSlot] != remSec) {
+                            state.copy(blitzClocksBySlot = blitz.remainingSecondsBySlot + (activeSlot to remSec))
+                        } else {
+                            state
+                        }
+                    }
+
+                    val isMyTurn = room.currentTurnUid == currentUserId
+                    val canSubmitTimeout = currentUserId in room.memberUids && !room.isMemberEliminated(currentUserId)
+                    val triggerThresholdMs = if (isMyTurn) totalMs else totalMs + 3_000L
+                    if (elapsedMs >= triggerThresholdMs && canSubmitTimeout && submittedTimeoutKey != turnKey) {
+                        submittedTimeoutKey = turnKey
+                        if (isMyTurn) {
+                            _uiState.update { it.copy(selectedHole = null, validMoves = emptyMap()) }
+                        }
+                        val latest = _uiState.value.activeRoom
+                        if (
+                            latest != null &&
+                            latest.roomCode == room.roomCode &&
+                            latest.parsedStatus == OnlineRoomStatus.PLAYING &&
+                            latest.parsedGameMode == GameMode.BLITZ &&
+                            latest.moveCount == room.moveCount &&
+                            latest.currentTurnIndex == room.currentTurnIndex &&
+                            latest.timeoutCount == room.timeoutCount
+                        ) {
+                            val res = repository.submitBlitzTimeout(latest)
+                            if (res.isFailure) {
+                                delay(2_000L)
+                                if (submittedTimeoutKey == turnKey) {
+                                    submittedTimeoutKey = null
+                                }
+                            }
+                        }
+                    }
+                    delay(250L)
+                }
+            }
+            return
+        }
+
+        // Mode 2: Optional 60-second turn timer (Clásico / Batalla Arcano)
+        if (room.turnTimer <= 0L) {
             cancelOnlineTurnTimer()
             _uiState.update { if (it.turnRemainingSeconds != null) it.copy(turnRemainingSeconds = null) else it }
             return
@@ -1291,7 +1399,7 @@ class OnlineRoomViewModel(
                 }
 
                 val isMyTurn = room.currentTurnUid == currentUserId
-                val canSubmitTimeout = currentUserId in room.memberUids && !room.isMemberSurrendered(currentUserId)
+                val canSubmitTimeout = currentUserId in room.memberUids && !room.isMemberEliminated(currentUserId)
                 val triggerThresholdMs = if (isMyTurn) totalMs else totalMs + 3_000L
                 if (elapsedMs >= triggerThresholdMs && canSubmitTimeout && submittedTimeoutKey != turnKey) {
                     submittedTimeoutKey = turnKey
@@ -1356,7 +1464,7 @@ class OnlineRoomViewModel(
     fun surrenderActiveMatch() {
         val room = _uiState.value.activeRoom ?: return
         if (_uiState.value.isBusy || room.parsedStatus != OnlineRoomStatus.PLAYING) return
-        if (room.isMemberSurrendered(currentUserId)) return
+        if (room.isMemberEliminated(currentUserId)) return
         _uiState.update { it.copy(isBusy = true, selectedHole = null, validMoves = emptyMap()) }
         viewModelScope.launch {
             val result = repository.resignMatch(room)
@@ -1432,7 +1540,7 @@ class OnlineRoomViewModel(
         val room = ui.activeRoom ?: return
         if (ui.isSubmittingMove) return
         if (room.parsedStatus != OnlineRoomStatus.PLAYING) return
-        if (room.isMemberSurrendered(currentUserId)) return
+        if (room.isMemberEliminated(currentUserId)) return
 
         val game = room.toGameState() ?: return
         if (game.winner != null) return
@@ -1443,7 +1551,19 @@ class OnlineRoomViewModel(
 
         if (isMyTurn) {
             if (selected != null && destPath != null) {
-                val nextState = ChineseCheckersEngine.applyMove(game, selected, coord, destPath) ?: return
+                val activeBlitzRemaining = if (game.gameMode == GameMode.BLITZ) {
+                    val slot = game.currentPlayer.slot
+                    ui.blitzClocksBySlot[slot] ?: game.blitz?.remainingFor(slot)
+                } else {
+                    null
+                }
+                val nextState = ChineseCheckersEngine.applyMove(
+                    state = game,
+                    from = selected,
+                    to = coord,
+                    providedPath = destPath,
+                    activeRemainingSecondsBeforeMove = activeBlitzRemaining
+                ) ?: return
                 val appliedMove = nextState.lastMove ?: return
 
                 _uiState.update {
@@ -1533,7 +1653,7 @@ class OnlineRoomViewModel(
         if (ui.isSubmittingMove) return
         if (room.parsedStatus != OnlineRoomStatus.PLAYING) return
         if (room.parsedGameMode != GameMode.ARCANE) return
-        if (room.isMemberSurrendered(currentUserId)) return
+        if (room.isMemberEliminated(currentUserId)) return
         if (room.currentTurnUid != currentUserId) {
             showBanner("Solo puedes usar poderes en tu turno.", isError = true)
             return

@@ -55,6 +55,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -67,6 +69,8 @@ import com.example.game.ArcaneEngine
 import com.example.game.ArcanePower
 import com.example.game.ArcanePowerTarget
 import com.example.game.ArcaneTargetingKind
+import com.example.game.BlitzBonusEvent
+import com.example.game.BlitzMatchState
 import com.example.game.GameMode
 import com.example.game.HexCoord
 import com.example.game.PieceStyle
@@ -120,7 +124,8 @@ fun GameScreen(
     unreadChatCount: Int = 0,
     onOpenChat: () -> Unit = {},
     turnRemainingSeconds: Int? = null,
-    timeoutNotice: String? = null
+    timeoutNotice: String? = null,
+    blitzClocksBySlot: Map<Int, Int> = emptyMap()
 ) {
     val game = state.gameState ?: return
     val ui = DamasTheme.palette
@@ -158,13 +163,15 @@ fun GameScreen(
 
     val localPlayer = game.players.firstOrNull { it.slot == state.localSlot }
     val hasLocalSurrendered = isMultiplayer && (localPlayer?.isSurrendered == true)
-    val activeHumanCount = game.players.count { !it.isBot && !it.isSurrendered }
+    val hasLocalTimedOut = isMultiplayer && (localPlayer?.isTimedOut == true)
+    val hasLocalEliminated = hasLocalSurrendered || hasLocalTimedOut
+    val activeHumanCount = game.players.count { !it.isBot && !it.isEliminated }
     val willContinueOnSurrender = activeHumanCount >= 3
 
     val isMyTurn = when {
         isMatchOver -> false
-        hasLocalSurrendered -> false
-        game.currentPlayer.isBot || game.currentPlayer.isSurrendered -> false
+        hasLocalEliminated -> false
+        game.currentPlayer.isBot || game.currentPlayer.isEliminated -> false
         state.sessionMode == SessionMode.LOCAL -> true
         else -> game.currentPlayer.slot == state.localSlot
     }
@@ -174,9 +181,39 @@ fun GameScreen(
     val displayedArcaneSlot = remember(state.sessionMode, state.localSlot, game.currentPlayer.slot, game.players) {
         if (state.sessionMode == SessionMode.LOCAL) {
             if (!game.currentPlayer.isBot) game.currentPlayer.slot
-            else game.players.firstOrNull { !it.isBot && !it.isSurrendered }?.slot ?: game.currentPlayer.slot
+            else game.players.firstOrNull { !it.isBot && !it.isEliminated }?.slot ?: game.currentPlayer.slot
         } else {
             state.localSlot
+        }
+    }
+
+    // Floating green +5s/+10s/+15s Blitz bonus indicator
+    var visibleBlitzBonus by remember { mutableStateOf<BlitzBonusEvent?>(null) }
+    var lastShownBlitzBonusSeq by remember { mutableStateOf(game.blitz?.lastBonusEvent?.seq ?: 0) }
+    val latestBlitzBonus = game.blitz?.lastBonusEvent
+    LaunchedEffect(latestBlitzBonus?.seq) {
+        val ev = latestBlitzBonus ?: return@LaunchedEffect
+        if (ev.seq > lastShownBlitzBonusSeq) {
+            lastShownBlitzBonusSeq = ev.seq
+            visibleBlitzBonus = ev
+            delay(1_850L)
+            if (visibleBlitzBonus?.seq == ev.seq) {
+                visibleBlitzBonus = null
+            }
+        }
+    }
+
+    // Subtle haptic alert when active player's Blitz clock drops below 20 seconds
+    val haptic = LocalHapticFeedback.current
+    val activeBlitzSec = if (game.gameMode == GameMode.BLITZ) {
+        blitzClocksBySlot[game.currentPlayer.slot] ?: game.blitz?.remainingFor(game.currentPlayer.slot)
+    } else {
+        null
+    }
+    LaunchedEffect(activeBlitzSec, isMyTurn, isMatchOver) {
+        val sec = activeBlitzSec ?: return@LaunchedEffect
+        if (isMyTurn && !isMatchOver && sec in 1 until BlitzMatchState.URGENT_THRESHOLD_SECONDS) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
     }
 
@@ -333,6 +370,7 @@ fun GameScreen(
                                 boardTheme = boardTheme,
                                 pieceStyle = pieceStyle,
                                 hasLocalSurrendered = hasLocalSurrendered,
+                                hasLocalTimedOut = hasLocalTimedOut,
                                 displayedArcaneSlot = displayedArcaneSlot,
                                 arcaneTargeting = arcaneTargeting,
                                 onPowerSlotTapped = { inspectedArcanePower = it },
@@ -340,14 +378,18 @@ fun GameScreen(
                                 onShowResult = if (isMatchOver && isInspectingFinalBoard) {
                                     { isInspectingFinalBoard = false }
                                 } else null,
-                                turnRemainingSeconds = turnRemainingSeconds
+                                turnRemainingSeconds = turnRemainingSeconds,
+                                blitzClocksBySlot = blitzClocksBySlot,
+                                activeBlitzBonus = visibleBlitzBonus
                             )
                             PlayersProgressStrip(
                                 game = game,
                                 localSlot = state.localSlot,
                                 isNetworked = isMultiplayer,
                                 boardTheme = boardTheme,
-                                pieceStyle = pieceStyle
+                                pieceStyle = pieceStyle,
+                                blitzClocksBySlot = blitzClocksBySlot,
+                                activeBlitzBonus = visibleBlitzBonus
                             )
                         }
                         MoveCounterFooter(
@@ -433,6 +475,8 @@ fun GameScreen(
                         isNetworked = isMultiplayer,
                         boardTheme = boardTheme,
                         pieceStyle = pieceStyle,
+                        blitzClocksBySlot = blitzClocksBySlot,
+                        activeBlitzBonus = visibleBlitzBonus,
                         modifier = Modifier
                             .widthIn(max = 600.dp)
                             .padding(vertical = 5.dp)
@@ -469,6 +513,7 @@ fun GameScreen(
                         boardTheme = boardTheme,
                         pieceStyle = pieceStyle,
                         hasLocalSurrendered = hasLocalSurrendered,
+                        hasLocalTimedOut = hasLocalTimedOut,
                         displayedArcaneSlot = displayedArcaneSlot,
                         arcaneTargeting = arcaneTargeting,
                         onPowerSlotTapped = { inspectedArcanePower = it },
@@ -477,6 +522,8 @@ fun GameScreen(
                             { isInspectingFinalBoard = false }
                         } else null,
                         turnRemainingSeconds = turnRemainingSeconds,
+                        blitzClocksBySlot = blitzClocksBySlot,
+                        activeBlitzBonus = visibleBlitzBonus,
                         modifier = Modifier
                             .widthIn(max = 600.dp)
                             .padding(horizontal = 4.dp, vertical = 6.dp)
@@ -543,6 +590,7 @@ fun GameScreen(
             val haloColor = winner?.corner?.marblePalette()?.primary ?: ui.accent
             val titleText = when {
                 winner == null -> "Partida finalizada"
+                game.gameMode == GameMode.BLITZ && state.matchEndSummary?.contains("tiempo", ignoreCase = true) == true -> "¡Victoria por tiempo!"
                 !state.matchEndSummary.isNullOrBlank() -> "¡Victoria por rendición!"
                 else -> "¡Victoria!"
             }

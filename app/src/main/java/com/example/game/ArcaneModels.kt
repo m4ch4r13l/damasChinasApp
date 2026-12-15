@@ -17,11 +17,17 @@ enum class GameMode(
         wireValue = "arcane",
         titleEs = "Batalla Arcano",
         shortDescriptionEs = "Casillas con runas mágicas y 12 poderes tácticos."
+    ),
+    BLITZ(
+        wireValue = "blitz",
+        titleEs = "Relámpago (Blitz)",
+        shortDescriptionEs = "Reloj global de 20s por jugador · +5s por salto hacia tu meta."
     );
 
     companion object {
         fun fromWire(value: String?): GameMode = when (value?.lowercase()) {
             "arcane" -> ARCANE
+            "blitz" -> BLITZ
             else -> CLASSIC
         }
     }

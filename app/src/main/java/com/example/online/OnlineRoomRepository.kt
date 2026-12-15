@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.example.R
 import com.example.game.ArcaneEngine
+import com.example.game.BlitzMatchState
 import com.example.game.BoardColorConfig
 import com.example.game.ChineseCheckersBot
 import com.example.game.ChineseCheckersEngine
@@ -223,7 +224,7 @@ class OnlineRoomRepository(
                 "cpuDifficulty" to cpuDifficulty.wireValue,
                 "activeCorners" to activeCorners.map { it.id.toLong() },
                 "gameMode" to gameMode.wireValue,
-                "turnTimer" to (if (turnTimerSeconds == 60) 60L else 0L),
+                "turnTimer" to (if (gameMode == GameMode.BLITZ) 0L else if (turnTimerSeconds == 60) 60L else 0L),
                 "boardState" to "",
                 "currentTurnIndex" to 0L,
                 "currentTurnUid" to uid,
@@ -626,6 +627,9 @@ class OnlineRoomRepository(
             initialState.arcane?.let { arcane ->
                 startPayload["arcaneState"] = arcane.toFirestoreMap()
             }
+            initialState.blitz?.let { blitz ->
+                startPayload["blitzState"] = blitz.toFirestoreMap()
+            }
 
             db.collection(COLLECTION_ONLINE_ROOMS).document(code).update(startPayload).await()
             Result.success(Unit)
@@ -681,6 +685,9 @@ class OnlineRoomRepository(
             }
             nextState.arcane?.let { arcane ->
                 updatePayload["arcaneState"] = arcane.toFirestoreMap()
+            }
+            nextState.blitz?.let { blitz ->
+                updatePayload["blitzState"] = blitz.toFirestoreMap()
             }
             val winner = nextState.winner
             if (winner != null) {
@@ -795,7 +802,7 @@ class OnlineRoomRepository(
             return Result.success(null)
         }
         val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() } ?: return Result.success(null)
-        if (uid !in room.memberUids || room.isMemberSurrendered(uid)) return Result.success(null)
+        if (uid !in room.memberUids || room.isMemberEliminated(uid)) return Result.success(null)
 
         var workingState = room.toGameState() ?: return Result.success(null)
         if (workingState.winner != null || !workingState.currentPlayer.isBot) return Result.success(null)
@@ -835,11 +842,24 @@ class OnlineRoomRepository(
             state = workingState,
             difficulty = room.parsedCpuDifficulty
         ) ?: return Result.success(null)
+        val botBlitzRemaining = if (workingState.gameMode == GameMode.BLITZ) {
+            val stored = workingState.blitz?.remainingFor(workingState.currentPlayer.slot) ?: BlitzMatchState.INITIAL_CLOCK_SECONDS
+            val startedMs = (room.turnStartedAt ?: room.updatedAt)?.toDate()?.time
+            val elapsedSec = if (startedMs != null) {
+                ((System.currentTimeMillis() - startedMs).coerceAtLeast(0L) / 1000L).toInt()
+            } else {
+                1
+            }
+            (stored - elapsedSec.coerceIn(0, stored)).coerceAtLeast(1)
+        } else {
+            null
+        }
         val nextState = ChineseCheckersEngine.applyMove(
-            workingState,
-            bestMove.from,
-            bestMove.to,
-            bestMove.path
+            state = workingState,
+            from = bestMove.from,
+            to = bestMove.to,
+            providedPath = bestMove.path,
+            activeRemainingSecondsBeforeMove = botBlitzRemaining
         ) ?: return Result.success(null)
         val appliedMove = nextState.lastMove ?: return Result.success(null)
 
@@ -881,7 +901,7 @@ class OnlineRoomRepository(
             val uid = requireUserId()
             check(room.parsedStatus == OnlineRoomStatus.PLAYING) { "La partida ya terminó." }
             check(uid in room.memberUids) { "No perteneces a esta sala." }
-            check(!room.isMemberSurrendered(uid)) { "Ya te rendiste en esta partida." }
+            check(!room.isMemberEliminated(uid)) { "Ya fuiste eliminado o te rendiste en esta partida." }
 
             val docRef = db.collection(COLLECTION_ONLINE_ROOMS).document(code)
             var chatAuthorName = "Jugador"
@@ -897,7 +917,7 @@ class OnlineRoomRepository(
 
                 check(liveRoom.parsedStatus == OnlineRoomStatus.PLAYING) { "La partida ya terminó." }
                 check(uid in liveRoom.memberUids) { "No perteneces a esta sala." }
-                check(!liveRoom.isMemberSurrendered(uid)) { "Ya te rendiste en esta partida." }
+                check(!liveRoom.isMemberEliminated(uid)) { "Ya fuiste eliminado o te rendiste en esta partida." }
 
                 val records = liveRoom.parsedPlayers
                 val me = records.firstOrNull { it.uid == uid }
@@ -923,7 +943,7 @@ class OnlineRoomRepository(
                     val winnerInfo = surrenderResult.winner
                     val winnerRecord = winnerInfo?.let { w ->
                         updatedRecords.firstOrNull { it.slot.toInt() == w.slot }
-                    } ?: updatedRecords.firstOrNull { it.uid != uid && !it.surrendered }
+                    } ?: updatedRecords.firstOrNull { it.uid != uid && !it.surrendered && !it.timedOut }
                         ?: throw IllegalStateException("No hay rival disponible para declarar ganador.")
 
                     val payload = mutableMapOf<String, Any>(
@@ -940,6 +960,9 @@ class OnlineRoomRepository(
                     )
                     surrenderResult.nextState.arcane?.let { arcane ->
                         payload["arcaneState"] = arcane.toFirestoreMap()
+                    }
+                    surrenderResult.nextState.blitz?.let { blitz ->
+                        payload["blitzState"] = blitz.toFirestoreMap()
                     }
                     transaction.update(docRef, payload)
                     OnlineResignOutcome(
@@ -961,6 +984,9 @@ class OnlineRoomRepository(
                     )
                     surrenderResult.nextState.arcane?.let { arcane ->
                         payload["arcaneState"] = arcane.toFirestoreMap()
+                    }
+                    surrenderResult.nextState.blitz?.let { blitz ->
+                        payload["blitzState"] = blitz.toFirestoreMap()
                     }
                     transaction.update(docRef, payload)
                     OnlineResignOutcome(
@@ -1003,7 +1029,7 @@ class OnlineRoomRepository(
             val uid = requireUserId()
             check(room.parsedStatus == OnlineRoomStatus.PLAYING) { "La partida no está activa." }
             check(room.turnTimer == 60L) { "Esta sala no tiene límite de tiempo." }
-            check(uid in room.memberUids && !room.isMemberSurrendered(uid)) { "No perteneces activamente a esta sala." }
+            check(uid in room.memberUids && !room.isMemberEliminated(uid)) { "No perteneces activamente a esta sala." }
 
             val docRef = db.collection(COLLECTION_ONLINE_ROOMS).document(code)
             db.runTransaction { transaction ->
@@ -1046,6 +1072,139 @@ class OnlineRoomRepository(
                 transaction.update(docRef, payload)
                 null
             }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Atomically resolves a player's Blitz global chess clock reaching 00:00:
+     * - 2 players: instant defeat by time, opponent wins immediately.
+     * - 3+ players: eliminates timed-out player, removes outer-triangle marbles, converts
+     *   center-hex marbles into neutral gray stone obstacles, and advances the turn.
+     */
+    suspend fun submitBlitzTimeout(room: OnlineRoom): Result<Unit> {
+        val code = room.roomCode
+        val path = "$COLLECTION_ONLINE_ROOMS/$code"
+        return try {
+            val uid = requireUserId()
+            check(room.parsedStatus == OnlineRoomStatus.PLAYING) { "La partida no está activa." }
+            check(room.parsedGameMode == GameMode.BLITZ) { "Esta sala no es modo Relámpago." }
+            check(uid in room.memberUids && !room.isMemberEliminated(uid)) { "No perteneces activamente a esta sala." }
+
+            val docRef = db.collection(COLLECTION_ONLINE_ROOMS).document(code)
+            var chatNoticeToSend: String? = null
+            var reporterName = "Jugador"
+            var reporterCornerId = 0
+            var reporterAvatarId = ""
+
+            db.runTransaction { transaction ->
+                val liveSnap = transaction.get(docRef)
+                val liveRoom = liveSnap.toObject(
+                    OnlineRoom::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: return@runTransaction null
+
+                if (
+                    liveRoom.parsedStatus != OnlineRoomStatus.PLAYING ||
+                    liveRoom.parsedGameMode != GameMode.BLITZ ||
+                    liveRoom.moveCount != room.moveCount ||
+                    liveRoom.currentTurnUid != room.currentTurnUid ||
+                    liveRoom.timeoutCount != room.timeoutCount
+                ) {
+                    return@runTransaction null
+                }
+
+                val liveGame = liveRoom.toGameState() ?: return@runTransaction null
+                if (liveGame.winner != null) return@runTransaction null
+
+                val records = liveRoom.parsedPlayers
+                val timedOutRecord = records.firstOrNull { it.uid == liveRoom.currentTurnUid }
+                    ?: records.getOrNull(liveRoom.currentTurnIndex.toInt())
+                    ?: return@runTransaction null
+                val meRecord = records.firstOrNull { it.uid == uid }
+                reporterName = meRecord?.name?.take(18)?.ifBlank { "Jugador" } ?: "Jugador"
+                reporterCornerId = meRecord?.cornerId?.toInt() ?: 0
+                reporterAvatarId = meRecord?.avatarId.orEmpty()
+
+                val res = ChineseCheckersEngine.applyBlitzTimeout(
+                    state = liveGame,
+                    timedOutSlot = timedOutRecord.slot.toInt()
+                ) ?: return@runTransaction null
+
+                val updatedRecords = records.map { rec ->
+                    if (rec.uid == timedOutRecord.uid) rec.copy(timedOut = true) else rec
+                }
+                val nextTimedOutUids = (liveRoom.timedOutUids + timedOutRecord.uid).distinct()
+                val nextEncodedBoard = ChineseCheckersEngine.encodeBoardState(res.nextState.board)
+                val nextBlitzMap = res.nextState.blitz?.toFirestoreMap()
+                val timedOutName = timedOutRecord.name.take(30).ifBlank { "Jugador" }
+
+                if (res.matchEnded) {
+                    val winnerInfo = res.winner
+                    val winnerRecord = winnerInfo?.let { w ->
+                        updatedRecords.firstOrNull { it.slot.toInt() == w.slot }
+                    } ?: updatedRecords.firstOrNull { it.uid != timedOutRecord.uid && !it.surrendered && !it.timedOut }
+                        ?: return@runTransaction null
+
+                    val payload = mutableMapOf<String, Any>(
+                        "status" to OnlineRoomStatus.FINISHED.wireValue,
+                        "players" to updatedRecords.map { it.toFirestoreMap() },
+                        "timedOutUids" to nextTimedOutUids,
+                        "boardState" to nextEncodedBoard,
+                        "winnerUid" to winnerRecord.uid,
+                        "winnerName" to winnerRecord.name.take(30).ifBlank { "Ganador" },
+                        "endReason" to "timeout",
+                        "endedByUid" to timedOutRecord.uid,
+                        "endedByName" to timedOutName,
+                        "timeoutCount" to (liveRoom.timeoutCount + 1L),
+                        "lastTimeoutName" to timedOutName,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (nextBlitzMap != null) payload["blitzState"] = nextBlitzMap
+                    transaction.update(docRef, payload)
+                    chatNoticeToSend = "⏱️ $timedOutName se quedó sin tiempo. ¡${winnerRecord.name} gana por tiempo!"
+                } else {
+                    val nextTurnIdx = res.nextState.currentTurnIndex.coerceIn(0, updatedRecords.lastIndex)
+                    val nextTurnUid = updatedRecords[nextTurnIdx].uid
+                    val payload = mutableMapOf<String, Any>(
+                        "players" to updatedRecords.map { it.toFirestoreMap() },
+                        "timedOutUids" to nextTimedOutUids,
+                        "boardState" to nextEncodedBoard,
+                        "currentTurnIndex" to nextTurnIdx.toLong(),
+                        "currentTurnUid" to nextTurnUid,
+                        "turnStartedAt" to FieldValue.serverTimestamp(),
+                        "timeoutCount" to (liveRoom.timeoutCount + 1L),
+                        "lastTimeoutName" to timedOutName,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (nextBlitzMap != null) payload["blitzState"] = nextBlitzMap
+                    transaction.update(docRef, payload)
+                    val stoneDetail = if (res.convertedStoneCount > 0) {
+                        " (${res.convertedStoneCount} piedra(s) neutrales en el centro)"
+                    } else {
+                        ""
+                    }
+                    chatNoticeToSend = "⏱️ $timedOutName se quedó sin tiempo y fue eliminado$stoneDetail."
+                }
+                null
+            }.await()
+
+            chatNoticeToSend?.let { notice ->
+                runCatching {
+                    sendChatMessage(
+                        roomCode = code,
+                        text = notice,
+                        senderName = reporterName,
+                        senderCornerId = reporterCornerId,
+                        senderAvatarId = reporterAvatarId
+                    )
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

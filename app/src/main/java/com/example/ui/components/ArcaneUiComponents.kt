@@ -81,6 +81,8 @@ import com.example.ui.theme.DamasTheme
 
 val ArcaneGlowViolet = Color(0xFFC084FC)
 val ArcaneGlowCyan = Color(0xFF38BDF8)
+val BlitzGlowAmber = Color(0xFFFFC107)
+val BlitzGlowOrange = Color(0xFFFF7043)
 
 data class ArcaneTargetingUiState(
     val power: ArcanePower,
@@ -103,7 +105,7 @@ fun ArcanePower.iconVector(): ImageVector = when (this) {
 }
 
 /**
- * Two-option visual selector (Clásico vs Batalla Arcano) used when creating Local or Online rooms.
+ * Three-option visual selector (Clásico, Batalla Arcano, Relámpago Blitz) used when creating Local, Bluetooth, or Online rooms.
  */
 @Composable
 fun GameModeSelectorCard(
@@ -112,15 +114,15 @@ fun GameModeSelectorCard(
     modifier: Modifier = Modifier
 ) {
     val ui = DamasTheme.palette
-    val pulse = rememberInfiniteTransition(label = "arcane_selector_pulse")
+    val pulse = rememberInfiniteTransition(label = "mode_selector_pulse")
     val glowAlpha by pulse.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 0.92f,
+        initialValue = 0.48f,
+        targetValue = 0.94f,
         animationSpec = infiniteRepeatable(
             animation = tween(1400, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "arcane_glow"
+        label = "mode_glow"
     )
 
     Column(
@@ -132,87 +134,166 @@ fun GameModeSelectorCard(
             style = MaterialTheme.typography.labelLarge,
             color = ui.accentBright
         )
+        // Top row: Clásico & Batalla Arcano
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            GameMode.entries.forEach { mode ->
-                val selected = mode == selectedMode
-                val isArcane = mode == GameMode.ARCANE
-                val cardShape = RoundedCornerShape(16.dp)
-                val borderColor = when {
-                    selected && isArcane -> ArcaneGlowViolet.copy(alpha = glowAlpha)
-                    selected -> ui.accentBright
-                    isArcane -> ArcaneGlowViolet.copy(alpha = 0.34f)
-                    else -> ui.accent.copy(alpha = 0.24f)
-                }
-                val bgBrush = when {
-                    selected && isArcane -> Brush.verticalGradient(
-                        listOf(
-                            ArcaneGlowViolet.copy(alpha = 0.24f),
-                            ArcaneGlowCyan.copy(alpha = 0.14f),
-                            ui.bgCardDeep
-                        )
-                    )
-                    selected -> Brush.verticalGradient(
-                        listOf(ui.accent.copy(alpha = 0.24f), ui.bgCardDeep)
-                    )
-                    else -> Brush.verticalGradient(
-                        listOf(ui.bgCardTop.copy(alpha = 0.72f), ui.bgCardDeep.copy(alpha = 0.94f))
-                    )
-                }
+            listOf(GameMode.CLASSIC, GameMode.ARCANE).forEach { mode ->
+                GameModeOptionTile(
+                    mode = mode,
+                    selected = mode == selectedMode,
+                    glowAlpha = glowAlpha,
+                    onClick = { onSelectMode(mode) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+        // Featured full-width row: Relámpago (Blitz)
+        GameModeOptionTile(
+            mode = GameMode.BLITZ,
+            selected = selectedMode == GameMode.BLITZ,
+            glowAlpha = glowAlpha,
+            onClick = { onSelectMode(GameMode.BLITZ) },
+            isFullWidth = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
 
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(cardShape)
-                        .background(bgBrush)
-                        .border(if (selected) 1.6.dp else 1.dp, borderColor, cardShape)
-                        .clickable { onSelectMode(mode) }
-                        .padding(horizontal = 11.dp, vertical = 10.dp)
-                        .testTag("game_mode_option_${mode.wireValue}"),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
+@Composable
+private fun GameModeOptionTile(
+    mode: GameMode,
+    selected: Boolean,
+    glowAlpha: Float,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    isFullWidth: Boolean = false
+) {
+    val ui = DamasTheme.palette
+    val isArcane = mode == GameMode.ARCANE
+    val isBlitz = mode == GameMode.BLITZ
+    val cardShape = RoundedCornerShape(16.dp)
+
+    val borderColor = when {
+        selected && isArcane -> ArcaneGlowViolet.copy(alpha = glowAlpha)
+        selected && isBlitz -> BlitzGlowAmber.copy(alpha = glowAlpha)
+        selected -> ui.accentBright
+        isArcane -> ArcaneGlowViolet.copy(alpha = 0.34f)
+        isBlitz -> BlitzGlowAmber.copy(alpha = 0.36f)
+        else -> ui.accent.copy(alpha = 0.24f)
+    }
+    val bgBrush = when {
+        selected && isArcane -> Brush.verticalGradient(
+            listOf(
+                ArcaneGlowViolet.copy(alpha = 0.24f),
+                ArcaneGlowCyan.copy(alpha = 0.14f),
+                ui.bgCardDeep
+            )
+        )
+        selected && isBlitz -> Brush.horizontalGradient(
+            listOf(
+                BlitzGlowAmber.copy(alpha = 0.24f),
+                BlitzGlowOrange.copy(alpha = 0.15f),
+                ui.bgCardDeep
+            )
+        )
+        selected -> Brush.verticalGradient(
+            listOf(ui.accent.copy(alpha = 0.24f), ui.bgCardDeep)
+        )
+        else -> Brush.verticalGradient(
+            listOf(ui.bgCardTop.copy(alpha = 0.72f), ui.bgCardDeep.copy(alpha = 0.94f))
+        )
+    }
+    val iconTint = when {
+        isArcane -> ArcaneGlowViolet
+        isBlitz -> BlitzGlowAmber
+        else -> ui.accentBright
+    }
+    val iconVector = when (mode) {
+        GameMode.CLASSIC -> Icons.Rounded.GridView
+        GameMode.ARCANE -> Icons.Rounded.AutoAwesome
+        GameMode.BLITZ -> Icons.Rounded.Bolt
+    }
+
+    Column(
+        modifier = modifier
+            .clip(cardShape)
+            .background(bgBrush)
+            .border(if (selected) 1.6.dp else 1.dp, borderColor, cardShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 10.dp)
+            .testTag("game_mode_option_${mode.wireValue}"),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(iconTint.copy(alpha = if (selected) 0.28f else 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = iconVector,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Text(
+                text = mode.titleEs,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = when {
+                    selected && (isArcane || isBlitz) -> Color.White
+                    selected -> ui.accentBright
+                    else -> ui.textPrimary
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            if (isBlitz && isFullWidth) {
+                Spacer(modifier = Modifier.weight(1f))
+                Surface(
+                    shape = CircleShape,
+                    color = BlitzGlowAmber.copy(alpha = if (selected) 0.24f else 0.14f),
+                    border = BorderStroke(1.dp, BlitzGlowAmber.copy(alpha = 0.65f))
                 ) {
                     Row(
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(26.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isArcane) ArcaneGlowViolet.copy(alpha = if (selected) 0.28f else 0.14f)
-                                    else ui.accent.copy(alpha = if (selected) 0.28f else 0.12f)
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isArcane) Icons.Rounded.AutoAwesome else Icons.Rounded.GridView,
-                                contentDescription = null,
-                                tint = if (isArcane) ArcaneGlowViolet else ui.accentBright,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Timer,
+                            contentDescription = null,
+                            tint = BlitzGlowAmber,
+                            modifier = Modifier.size(11.dp)
+                        )
                         Text(
-                            text = mode.titleEs,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = if (selected && isArcane) Color.White else if (selected) ui.accentBright else ui.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = "00:20 · +5s",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = Color(0xFFFFF3CD)
                         )
                     }
-                    Text(
-                        text = mode.shortDescriptionEs,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp),
-                        color = ui.textSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
         }
+        Text(
+            text = mode.shortDescriptionEs,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp),
+            color = ui.textSecondary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -227,14 +308,37 @@ fun GameModeBadgePill(
 ) {
     val ui = DamasTheme.palette
     val isArcane = gameMode == GameMode.ARCANE
-    val tint = if (isArcane) ArcaneGlowViolet else ui.textSecondary
-    val bgColor = if (isArcane) ArcaneGlowViolet.copy(alpha = 0.18f) else ui.bgCardTop.copy(alpha = 0.72f)
-    val borderColor = if (isArcane) ArcaneGlowCyan.copy(alpha = 0.72f) else ui.accent.copy(alpha = 0.28f)
+    val isBlitz = gameMode == GameMode.BLITZ
+    val tint = when {
+        isArcane -> ArcaneGlowViolet
+        isBlitz -> BlitzGlowAmber
+        else -> ui.textSecondary
+    }
+    val bgColor = when {
+        isArcane -> ArcaneGlowViolet.copy(alpha = 0.18f)
+        isBlitz -> BlitzGlowAmber.copy(alpha = 0.18f)
+        else -> ui.bgCardTop.copy(alpha = 0.72f)
+    }
+    val borderColor = when {
+        isArcane -> ArcaneGlowCyan.copy(alpha = 0.72f)
+        isBlitz -> BlitzGlowAmber.copy(alpha = 0.84f)
+        else -> ui.accent.copy(alpha = 0.28f)
+    }
+    val icon = when (gameMode) {
+        GameMode.CLASSIC -> Icons.Rounded.GridView
+        GameMode.ARCANE -> Icons.Rounded.AutoAwesome
+        GameMode.BLITZ -> Icons.Rounded.Bolt
+    }
+    val label = when {
+        compact && isArcane -> "Arcano"
+        isBlitz -> "Relámpago"
+        else -> gameMode.titleEs
+    }
 
     Surface(
         shape = CircleShape,
         color = bgColor,
-        border = BorderStroke(if (isArcane) 1.2.dp else 1.dp, borderColor),
+        border = BorderStroke(if (isArcane || isBlitz) 1.2.dp else 1.dp, borderColor),
         modifier = modifier.testTag("game_mode_badge_${gameMode.wireValue}")
     ) {
         Row(
@@ -246,18 +350,22 @@ fun GameModeBadgePill(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Icon(
-                imageVector = if (isArcane) Icons.Rounded.AutoAwesome else Icons.Rounded.GridView,
+                imageVector = icon,
                 contentDescription = null,
                 tint = tint,
                 modifier = Modifier.size(if (compact) 11.dp else 13.dp)
             )
             Text(
-                text = if (compact && isArcane) "Arcano" else gameMode.titleEs,
+                text = label,
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontSize = if (compact) 10.sp else 11.sp,
                     fontWeight = FontWeight.Bold
                 ),
-                color = if (isArcane) Color(0xFFF3E8FF) else ui.textPrimary,
+                color = when {
+                    isArcane -> Color(0xFFF3E8FF)
+                    isBlitz -> Color(0xFFFFF3CD)
+                    else -> ui.textPrimary
+                },
                 maxLines = 1
             )
         }
@@ -888,14 +996,54 @@ fun ArcaneAnnouncementBanner(
 
 /**
  * Two-option turn timer selector ("Sin límite" vs "1 Minuto (60s)") usable in Local and Online match creation.
+ * Automatically disabled with an explanatory Blitz badge when Relámpago (Blitz) mode is selected.
  */
 @Composable
 fun TurnTimerSelectorCard(
     selectedSeconds: Int,
     onSelectSeconds: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isBlitzMode: Boolean = false
 ) {
     val ui = DamasTheme.palette
+    if (isBlitzMode) {
+        Surface(
+            shape = RoundedCornerShape(15.dp),
+            color = BlitzGlowAmber.copy(alpha = 0.10f),
+            border = BorderStroke(1.dp, BlitzGlowAmber.copy(alpha = 0.45f)),
+            modifier = modifier
+                .fillMaxWidth()
+                .testTag("turn_timer_blitz_override_note")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Bolt,
+                    contentDescription = null,
+                    tint = BlitzGlowAmber,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Reloj global Relámpago activo (00:20)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFFFF3CD)
+                    )
+                    Text(
+                        text = "El límite por turno está deshabilitado porque cada jugador usa su banco global de 20s (+5s por salto hacia la meta).",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp, lineHeight = 13.5.sp),
+                        color = ui.textSecondary
+                    )
+                }
+            }
+        }
+        return
+    }
+
     val options = listOf(
         Triple(0, "Sin límite", "Juega a tu ritmo sin reloj"),
         Triple(60, "1 Minuto (60s)", "Salta turno si llega a 0:00")

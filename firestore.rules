@@ -60,6 +60,21 @@ service cloud.firestore {
              a.seq is int && a.seq >= 0;
     }
 
+    function isValidBlitzState(b) {
+      return b is map &&
+             b.size() >= 2 &&
+             b.size() <= 7 &&
+             b.keys().hasAll(['clocks', 'stones']) &&
+             b.keys().hasOnly(['clocks', 'stones', 'bSeq', 'bSlot', 'bSec', 'toSlot', 'toName']) &&
+             b.clocks is map && b.clocks.size() >= 2 && b.clocks.size() <= 6 &&
+             b.stones is list && b.stones.size() <= 61 &&
+             (!('bSeq' in b) || (b.bSeq is int && b.bSeq >= 1)) &&
+             (!('bSlot' in b) || (b.bSlot is int && b.bSlot >= 0 && b.bSlot < 6)) &&
+             (!('bSec' in b) || (b.bSec is int && b.bSec >= 5 && b.bSec <= 15)) &&
+             (!('toSlot' in b) || (b.toSlot is int && b.toSlot >= 0 && b.toSlot < 6)) &&
+             (!('toName' in b) || (b.toName is string && b.toName.size() >= 1 && b.toName.size() <= 30));
+    }
+
     function isValidCreateRoom(roomCode) {
       let data = request.resource.data;
       let uid = request.auth.uid;
@@ -89,8 +104,9 @@ service cloud.firestore {
              data.players[0].uid == uid &&
              (!('cpuDifficulty' in data) || data.cpuDifficulty in ['easy', 'medium', 'hard']) &&
              (!('activeCorners' in data) || (data.activeCorners is list && data.activeCorners.size() >= 2 && data.activeCorners.size() <= 6)) &&
-             (!('gameMode' in data) || data.gameMode in ['classic', 'arcane']) &&
+             (!('gameMode' in data) || data.gameMode in ['classic', 'arcane', 'blitz']) &&
              (!('turnTimer' in data) || data.turnTimer in [0, 60]) &&
+             (!('gameMode' in data) || data.gameMode != 'blitz' || !('turnTimer' in data) || data.turnTimer == 0) &&
              data.boardState == '' &&
              data.currentTurnIndex == 0 &&
              data.currentTurnUid == uid &&
@@ -207,13 +223,14 @@ service cloud.firestore {
              next.moveCount == 0 &&
              (!('turnStartedAt' in next) || (next.turnStartedAt is timestamp && next.turnStartedAt <= request.time)) &&
              next.updatedAt is timestamp && next.updatedAt <= request.time &&
-             changed.hasOnly(['status', 'players', 'activeCorners', 'arcaneState', 'boardState', 'currentTurnIndex', 'currentTurnUid', 'moveCount', 'turnStartedAt', 'updatedAt']);
+              changed.hasOnly(['status', 'players', 'activeCorners', 'arcaneState', 'blitzState', 'boardState', 'currentTurnIndex', 'currentTurnUid', 'moveCount', 'turnStartedAt', 'updatedAt']);
     }
 
     function canSubmitMove(prev, next, uid, changed) {
       return next.moveCount <= 10000 &&
              uid in prev.memberUids &&
              (!('surrenderedUids' in prev) || !(uid in prev.surrenderedUids)) &&
+             (!('timedOutUids' in prev) || !(uid in prev.timedOutUids)) &&
              (uid == prev.currentTurnUid || isBotUid(prev.currentTurnUid)) &&
              next.boardState is string &&
              next.boardState.size() == 121 &&
@@ -224,6 +241,7 @@ service cloud.firestore {
              isValidUid(next.currentTurnUid) &&
              (next.currentTurnUid in prev.memberUids || isBotUid(next.currentTurnUid)) &&
              (!('surrenderedUids' in prev) || !(next.currentTurnUid in prev.surrenderedUids)) &&
+             (!('timedOutUids' in prev) || !(next.currentTurnUid in prev.timedOutUids)) &&
              prev.players[next.currentTurnIndex].uid == next.currentTurnUid &&
              'lastMove' in next &&
              isValidLastMove(next.lastMove) &&
@@ -238,7 +256,7 @@ service cloud.firestore {
                  (!('endReason' in next) || next.endReason == 'normal')
                )
              ) &&
-             changed.hasOnly(['boardState', 'arcaneState', 'currentTurnIndex', 'currentTurnUid', 'moveCount', 'lastMove', 'turnStartedAt', 'status', 'winnerUid', 'winnerName', 'endReason', 'updatedAt']);
+             changed.hasOnly(['boardState', 'arcaneState', 'blitzState', 'currentTurnIndex', 'currentTurnUid', 'moveCount', 'lastMove', 'turnStartedAt', 'status', 'winnerUid', 'winnerName', 'endReason', 'updatedAt']);
     }
 
     function canCastArcanePower(prev, next, uid, changed) {
@@ -246,6 +264,7 @@ service cloud.firestore {
              prev.gameMode == 'arcane' &&
              uid in prev.memberUids &&
              (!('surrenderedUids' in prev) || !(uid in prev.surrenderedUids)) &&
+             (!('timedOutUids' in prev) || !(uid in prev.timedOutUids)) &&
              (uid == prev.currentTurnUid || isBotUid(prev.currentTurnUid)) &&
              next.boardState is string &&
              next.boardState.size() == 121 &&
@@ -280,8 +299,26 @@ service cloud.firestore {
              );
     }
 
+    function isValidTimedOutList(prev, next, targetUid) {
+      return 'timedOutUids' in next &&
+             next.timedOutUids is list &&
+             targetUid in next.timedOutUids &&
+             next.timedOutUids.size() <= prev.players.size() &&
+             (
+               (!('timedOutUids' in prev) && next.timedOutUids.size() == 1 && next.timedOutUids[0] == targetUid) ||
+               (
+                 'timedOutUids' in prev &&
+                 prev.timedOutUids is list &&
+                 !(targetUid in prev.timedOutUids) &&
+                 next.timedOutUids.size() == prev.timedOutUids.size() + 1 &&
+                 next.timedOutUids.hasAll(prev.timedOutUids)
+               )
+             );
+    }
+
     function canSurrenderAndContinue(prev, next, uid, changed) {
       return uid in prev.memberUids &&
+             (!('timedOutUids' in prev) || !(uid in prev.timedOutUids)) &&
              prev.players.size() >= 3 &&
              isValidSelfSurrenderList(prev, next, uid) &&
              next.surrenderedUids.size() <= prev.players.size() - 2 &&
@@ -296,15 +333,17 @@ service cloud.firestore {
              isValidUid(next.currentTurnUid) &&
              (next.currentTurnUid in prev.memberUids || isBotUid(next.currentTurnUid)) &&
              !(next.currentTurnUid in next.surrenderedUids) &&
+             (!('timedOutUids' in prev) || !(next.currentTurnUid in prev.timedOutUids)) &&
              next.players[next.currentTurnIndex].uid == next.currentTurnUid &&
              (!('turnStartedAt' in next) || (next.turnStartedAt is timestamp && next.turnStartedAt <= request.time)) &&
              next.updatedAt is timestamp && next.updatedAt <= request.time &&
-             changed.hasOnly(['players', 'surrenderedUids', 'boardState', 'arcaneState', 'currentTurnIndex', 'currentTurnUid', 'turnStartedAt', 'updatedAt']);
+             changed.hasOnly(['players', 'surrenderedUids', 'boardState', 'arcaneState', 'blitzState', 'currentTurnIndex', 'currentTurnUid', 'turnStartedAt', 'updatedAt']);
     }
 
     function canTimeoutTurn(prev, next, uid, changed) {
       return uid in prev.memberUids &&
              (!('surrenderedUids' in prev) || !(uid in prev.surrenderedUids)) &&
+             (!('timedOutUids' in prev) || !(uid in prev.timedOutUids)) &&
              'turnTimer' in prev && prev.turnTimer == 60 &&
              next.status == 'playing' &&
              next.currentTurnIndex is int &&
@@ -313,6 +352,7 @@ service cloud.firestore {
              isValidUid(next.currentTurnUid) &&
              (next.currentTurnUid in prev.memberUids || isBotUid(next.currentTurnUid)) &&
              (!('surrenderedUids' in prev) || !(next.currentTurnUid in prev.surrenderedUids)) &&
+             (!('timedOutUids' in prev) || !(next.currentTurnUid in prev.timedOutUids)) &&
              prev.players[next.currentTurnIndex].uid == next.currentTurnUid &&
              'timeoutCount' in next && next.timeoutCount is int &&
              next.timeoutCount == (('timeoutCount' in prev) ? prev.timeoutCount + 1 : 1) &&
@@ -321,6 +361,61 @@ service cloud.firestore {
              'turnStartedAt' in next && next.turnStartedAt is timestamp && next.turnStartedAt <= request.time &&
              next.updatedAt is timestamp && next.updatedAt <= request.time &&
              changed.hasOnly(['currentTurnIndex', 'currentTurnUid', 'turnStartedAt', 'timeoutCount', 'lastTimeoutName', 'arcaneState', 'updatedAt']);
+    }
+
+    function canBlitzTimeoutFinish(prev, next, uid, changed) {
+      return 'gameMode' in prev && prev.gameMode == 'blitz' &&
+             uid in prev.memberUids &&
+             (!('surrenderedUids' in prev) || !(uid in prev.surrenderedUids)) &&
+             (!('timedOutUids' in prev) || !(uid in prev.timedOutUids)) &&
+             next.status == 'finished' &&
+             'endReason' in next && next.endReason == 'timeout' &&
+             'endedByUid' in next && next.endedByUid == prev.currentTurnUid &&
+             'endedByName' in next && next.endedByName is string && next.endedByName.size() >= 1 && next.endedByName.size() <= 30 &&
+             isValidTimedOutList(prev, next, prev.currentTurnUid) &&
+             next.players is list && next.players.size() == prev.players.size() &&
+             next.boardState is string && next.boardState.size() == 121 && next.boardState.matches('^[.0-5]{121}$') &&
+             'winnerUid' in next && (next.winnerUid in prev.memberUids || isBotUid(next.winnerUid)) &&
+             next.winnerUid != prev.currentTurnUid &&
+             (!('surrenderedUids' in prev) || !(next.winnerUid in prev.surrenderedUids)) &&
+             !(next.winnerUid in next.timedOutUids) &&
+             'winnerName' in next && next.winnerName is string && next.winnerName.size() >= 1 && next.winnerName.size() <= 30 &&
+             'timeoutCount' in next && next.timeoutCount is int &&
+             next.timeoutCount == (('timeoutCount' in prev) ? prev.timeoutCount + 1 : 1) &&
+             'lastTimeoutName' in next && next.lastTimeoutName is string &&
+             next.lastTimeoutName.size() >= 1 && next.lastTimeoutName.size() <= 30 &&
+             'blitzState' in next && isValidBlitzState(next.blitzState) &&
+             next.updatedAt is timestamp && next.updatedAt <= request.time &&
+             changed.hasOnly(['status', 'players', 'timedOutUids', 'boardState', 'winnerUid', 'winnerName', 'endReason', 'endedByUid', 'endedByName', 'timeoutCount', 'lastTimeoutName', 'blitzState', 'updatedAt']);
+    }
+
+    function canBlitzTimeoutContinue(prev, next, uid, changed) {
+      return 'gameMode' in prev && prev.gameMode == 'blitz' &&
+             prev.players.size() >= 3 &&
+             uid in prev.memberUids &&
+             (!('surrenderedUids' in prev) || !(uid in prev.surrenderedUids)) &&
+             (!('timedOutUids' in prev) || !(uid in prev.timedOutUids)) &&
+             next.status == 'playing' &&
+             isValidTimedOutList(prev, next, prev.currentTurnUid) &&
+             next.timedOutUids.size() <= prev.players.size() - 2 &&
+             next.players is list && next.players.size() == prev.players.size() &&
+             next.boardState is string && next.boardState.size() == 121 && next.boardState.matches('^[.0-5]{121}$') &&
+             next.currentTurnIndex is int &&
+             next.currentTurnIndex >= 0 &&
+             next.currentTurnIndex < next.players.size() &&
+             isValidUid(next.currentTurnUid) &&
+             (next.currentTurnUid in prev.memberUids || isBotUid(next.currentTurnUid)) &&
+             (!('surrenderedUids' in prev) || !(next.currentTurnUid in prev.surrenderedUids)) &&
+             !(next.currentTurnUid in next.timedOutUids) &&
+             next.players[next.currentTurnIndex].uid == next.currentTurnUid &&
+             'timeoutCount' in next && next.timeoutCount is int &&
+             next.timeoutCount == (('timeoutCount' in prev) ? prev.timeoutCount + 1 : 1) &&
+             'lastTimeoutName' in next && next.lastTimeoutName is string &&
+             next.lastTimeoutName.size() >= 1 && next.lastTimeoutName.size() <= 30 &&
+             'turnStartedAt' in next && next.turnStartedAt is timestamp && next.turnStartedAt <= request.time &&
+             'blitzState' in next && isValidBlitzState(next.blitzState) &&
+             next.updatedAt is timestamp && next.updatedAt <= request.time &&
+             changed.hasOnly(['players', 'timedOutUids', 'boardState', 'currentTurnIndex', 'currentTurnUid', 'turnStartedAt', 'timeoutCount', 'lastTimeoutName', 'blitzState', 'updatedAt']);
     }
 
     function canResignOrTerminate(prev, next, uid, changed) {
@@ -333,13 +428,15 @@ service cloud.firestore {
                  next.endReason == 'resign' &&
                  uid in prev.memberUids &&
                  (!('surrenderedUids' in prev) || !(uid in prev.surrenderedUids)) &&
+                 (!('timedOutUids' in prev) || !(uid in prev.timedOutUids)) &&
                  (!('surrenderedUids' in next) || isValidSelfSurrenderList(prev, next, uid)) &&
                  (!('players' in next) || (next.players is list && next.players.size() == prev.players.size())) &&
                  (!('boardState' in next) || (next.boardState is string && next.boardState.size() == 121 && next.boardState.matches('^[.0-5]{121}$'))) &&
                  'winnerUid' in next && (next.winnerUid in prev.memberUids || isBotUid(next.winnerUid)) && next.winnerUid != uid &&
                  (!('surrenderedUids' in prev) || !(next.winnerUid in prev.surrenderedUids)) &&
+                 (!('timedOutUids' in prev) || !(next.winnerUid in prev.timedOutUids)) &&
                  'winnerName' in next && next.winnerName is string && next.winnerName.size() >= 1 && next.winnerName.size() <= 30 &&
-                 changed.hasOnly(['status', 'players', 'surrenderedUids', 'boardState', 'arcaneState', 'winnerUid', 'winnerName', 'endReason', 'endedByUid', 'endedByName', 'updatedAt'])
+                 changed.hasOnly(['status', 'players', 'surrenderedUids', 'boardState', 'arcaneState', 'blitzState', 'winnerUid', 'winnerName', 'endReason', 'endedByUid', 'endedByName', 'updatedAt'])
                ) ||
                (
                  next.endReason == 'terminated' &&
@@ -364,6 +461,7 @@ service cloud.firestore {
              (!('gameMode' in prev) ? !('gameMode' in next) : next.gameMode == prev.gameMode) &&
              (!('turnTimer' in prev) ? !('turnTimer' in next) : next.turnTimer == prev.turnTimer) &&
              (!('arcaneState' in changed) || isValidArcaneState(next.arcaneState)) &&
+             (!('blitzState' in changed) || isValidBlitzState(next.blitzState)) &&
              (
                next.updatedAt == prev.updatedAt
                  ? canUpdatePresenceOrReady(prev, next, uid, changed)
@@ -381,13 +479,23 @@ service cloud.firestore {
                                : (
                                    next.moveCount == prev.moveCount && (
                                      'endReason' in changed
-                                       ? (next.status == 'finished' && canResignOrTerminate(prev, next, uid, changed))
+                                       ? (
+                                           next.status == 'finished' && (
+                                             next.endReason == 'timeout'
+                                               ? canBlitzTimeoutFinish(prev, next, uid, changed)
+                                               : canResignOrTerminate(prev, next, uid, changed)
+                                           )
+                                         )
                                        : (
                                            'surrenderedUids' in changed
                                              ? (next.status == 'playing' && canSurrenderAndContinue(prev, next, uid, changed))
                                              : (
                                                  'timeoutCount' in changed
-                                                   ? canTimeoutTurn(prev, next, uid, changed)
+                                                   ? (
+                                                       ('gameMode' in prev && prev.gameMode == 'blitz')
+                                                         ? (next.status == 'playing' && canBlitzTimeoutContinue(prev, next, uid, changed))
+                                                         : canTimeoutTurn(prev, next, uid, changed)
+                                                     )
                                                    : ('arcaneState' in changed && canCastArcanePower(prev, next, uid, changed))
                                                )
                                          )

@@ -274,8 +274,12 @@ data class PlayerInfo(
     val avatarId: String = "",
     val isOnline: Boolean? = null,
     val isReady: Boolean? = null,
-    val isSurrendered: Boolean = false
-)
+    val isSurrendered: Boolean = false,
+    val isTimedOut: Boolean = false
+) {
+    val isEliminated: Boolean
+        get() = isSurrendered || isTimedOut
+}
 
 data class GameMove(
     val from: HexCoord,
@@ -293,8 +297,12 @@ data class GameState(
     val lastMove: GameMove? = null,
     val gameMode: GameMode = GameMode.CLASSIC,
     val arcane: ArcaneMatchState? = null,
-    val turnTimerSeconds: Int = 0
+    val turnTimerSeconds: Int = 0,
+    val blitz: BlitzMatchState? = null
 ) {
     val currentPlayer: PlayerInfo
         get() = players[currentTurnIndex.coerceIn(0, players.lastIndex)]
+
+    val stoneObstacles: Set<HexCoord>
+        get() = blitz?.stoneObstacles.orEmpty()
 }
