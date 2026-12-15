@@ -43,12 +43,15 @@ import androidx.compose.ui.unit.dp
 import com.example.game.BoardColorConfig
 import com.example.game.ColorAxis
 import com.example.game.CpuDifficulty
+import com.example.game.GameMode
 import com.example.game.StarCorner
 import com.example.ui.components.ArtisanalPanel
 import com.example.ui.components.BrassRuleDivider
+import com.example.ui.components.GameModeSelectorCard
 import com.example.ui.components.MarbleDot
 import com.example.ui.components.ScreenTopHeader
 import com.example.ui.components.StarColorSelectorPanel
+import com.example.ui.components.TurnTimerSelectorCard
 import com.example.ui.theme.DamasTheme
 
 @Composable
@@ -57,6 +60,10 @@ fun LocalSetupScreen(
     colorConfig: BoardColorConfig,
     botCount: Int,
     cpuDifficulty: CpuDifficulty,
+    gameMode: GameMode,
+    onSelectGameMode: (GameMode) -> Unit,
+    turnTimerSeconds: Int,
+    onSelectTurnTimerSeconds: (Int) -> Unit,
     onSelectPlayerCount: (Int) -> Unit,
     onSelectBotCount: (Int) -> Unit,
     onSelectCpuDifficulty: (CpuDifficulty) -> Unit,
@@ -109,6 +116,16 @@ fun LocalSetupScreen(
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                GameModeSelectorCard(
+                    selectedMode = gameMode,
+                    onSelectMode = onSelectGameMode
+                )
+
+                TurnTimerSelectorCard(
+                    selectedSeconds = turnTimerSeconds,
+                    onSelectSeconds = onSelectTurnTimerSeconds
+                )
+
                 ArtisanalPanel(contentPadding = 16.dp) {
                     Text(
                         text = "Jugadores en la mesa",

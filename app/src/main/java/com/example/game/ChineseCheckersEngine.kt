@@ -52,7 +52,12 @@ object ChineseCheckersEngine {
         }
     }
 
-    fun createInitialState(players: List<PlayerInfo>): GameState {
+    fun createInitialState(
+        players: List<PlayerInfo>,
+        gameMode: GameMode = GameMode.CLASSIC,
+        turnTimerSeconds: Int = 0,
+        random: kotlin.random.Random = kotlin.random.Random.Default
+    ): GameState {
         require(players.size in 2..6) { "Se requieren entre 2 y 6 jugadores." }
         val board = mutableMapOf<HexCoord, StarCorner>()
         for (player in players) {
@@ -61,13 +66,25 @@ object ChineseCheckersEngine {
                 board[hole] = player.corner
             }
         }
+        val arcane = if (gameMode == GameMode.ARCANE) {
+            ArcaneEngine.createInitialArcaneState(
+                board = board,
+                activePlayerCount = players.size,
+                random = random
+            )
+        } else {
+            null
+        }
         return GameState(
             board = board,
             players = players,
             currentTurnIndex = 0,
             winner = null,
             moveCount = 0,
-            lastMove = null
+            lastMove = null,
+            gameMode = gameMode,
+            arcane = arcane,
+            turnTimerSeconds = turnTimerSeconds
         )
     }
 
@@ -80,7 +97,23 @@ object ChineseCheckersEngine {
         if (state.currentPlayer.isSurrendered) return emptyMap()
         val owner = state.board[from] ?: return emptyMap()
         if (owner != state.currentPlayer.corner) return emptyMap()
-        return computeMovesFromBoard(state.board, from)
+        val arcane = state.arcane
+        if (arcane != null) {
+            if (arcane.isFrozen(from)) return emptyMap()
+            if (arcane.doubleStepActive && arcane.doubleStepFirstMovedTo == from) return emptyMap()
+        }
+        val wallCoords = arcane?.walls?.mapTo(hashSetOf()) { it.coord }.orEmpty()
+        val phantomJump = arcane?.phantomJumpActive == true
+        val simpleOnly = arcane?.doubleStepActive == true && arcane.doubleStepFirstMovedTo != null
+        val decoyCoord = arcane?.decoy?.coord
+        return computeMovesFromBoard(
+            board = state.board,
+            from = from,
+            wallCoords = wallCoords,
+            decoyCoord = decoyCoord,
+            phantomJump = phantomJump,
+            simpleOnly = simpleOnly
+        )
     }
 
     /**
@@ -95,24 +128,55 @@ object ChineseCheckersEngine {
         if (state.winner != null) return emptyMap()
         val owner = state.board[from] ?: return emptyMap()
         if (owner != ownerCorner) return emptyMap()
-        return computeMovesFromBoard(state.board, from)
+        val arcane = state.arcane
+        if (arcane?.isFrozen(from) == true) return emptyMap()
+        val wallCoords = arcane?.walls?.mapTo(hashSetOf()) { it.coord }.orEmpty()
+        return computeMovesFromBoard(
+            board = state.board,
+            from = from,
+            wallCoords = wallCoords,
+            decoyCoord = arcane?.decoy?.coord,
+            phantomJump = false,
+            simpleOnly = false
+        )
     }
 
     private fun computeMovesFromBoard(
         board: Map<HexCoord, StarCorner>,
-        from: HexCoord
+        from: HexCoord,
+        wallCoords: Set<HexCoord> = emptySet(),
+        decoyCoord: HexCoord? = null,
+        phantomJump: Boolean = false,
+        simpleOnly: Boolean = false
     ): Map<HexCoord, List<HexCoord>> {
         val result = linkedMapOf<HexCoord, List<HexCoord>>()
+        fun isJumpableStone(coord: HexCoord): Boolean =
+            (coord in board || coord == decoyCoord) && coord !in wallCoords
 
-        // 1. Single-step moves to adjacent empty holes
+        fun isOpenLanding(coord: HexCoord): Boolean =
+            coord in ALL_HOLES && coord !in board && coord != decoyCoord && coord !in wallCoords
+
+        // 1. Single-step moves to adjacent empty non-walled holes
         for (dir in HexCoord.DIRECTIONS) {
             val adjacent = from + dir
-            if (adjacent in ALL_HOLES && adjacent !in board) {
+            if (isOpenLanding(adjacent)) {
                 result[adjacent] = listOf(from, adjacent)
             }
         }
 
-        // 2. Chain jumps (BFS) over any adjacent occupied hole into the empty hole directly beyond
+        // 2. Jumps over adjacent occupied holes or active Decoy Anchor (frozen marbles CAN be jumped over; walls CANNOT)
+        if (simpleOnly) {
+            for (dir in HexCoord.DIRECTIONS) {
+                val mid = from + dir
+                if (!isJumpableStone(mid)) continue
+                val landing = mid + dir
+                if (isOpenLanding(landing)) {
+                    result[landing] = listOf(from, landing)
+                }
+            }
+            return result
+        }
+
         val visited = hashSetOf(from)
         val queue = ArrayDeque<Pair<HexCoord, List<HexCoord>>>()
         queue.add(from to listOf(from))
@@ -120,14 +184,27 @@ object ChineseCheckersEngine {
         while (queue.isNotEmpty()) {
             val (current, path) = queue.removeFirst()
             for (dir in HexCoord.DIRECTIONS) {
-                val mid = current + dir
-                if (mid !in board) continue
-                val landing = mid + dir
-                if (landing in ALL_HOLES && landing !in board && landing !in visited) {
-                    visited.add(landing)
-                    val nextPath = path + landing
-                    result[landing] = nextPath
-                    queue.add(landing to nextPath)
+                val m1 = current + dir
+                val m2 = m1 + dir
+
+                // Standard 1-marble (or decoy) jump: current -> m1 (occupied/decoy) -> m2 (empty)
+                if (isJumpableStone(m1) && isOpenLanding(m2) && m2 !in visited) {
+                    visited.add(m2)
+                    val nextPath = path + m2
+                    result[m2] = nextPath
+                    queue.add(m2 to nextPath)
+                }
+
+                // Salto Fantasma: jump over 2 consecutive marbles/decoy OR across 1 marble/decoy + 1 empty space
+                if (phantomJump && m1 in ALL_HOLES && m1 !in wallCoords && m2 in ALL_HOLES && m2 !in wallCoords) {
+                    val m3 = m2 + dir
+                    val hasAtLeastOneStone = isJumpableStone(m1) || isJumpableStone(m2)
+                    if (hasAtLeastOneStone && isOpenLanding(m3) && m3 !in visited) {
+                        visited.add(m3)
+                        val nextPath = path + m3
+                        result[m3] = nextPath
+                        queue.add(m3 to nextPath)
+                    }
                 }
             }
         }
@@ -139,7 +216,8 @@ object ChineseCheckersEngine {
         state: GameState,
         from: HexCoord,
         to: HexCoord,
-        providedPath: List<HexCoord>? = null
+        providedPath: List<HexCoord>? = null,
+        random: kotlin.random.Random = kotlin.random.Random.Default
     ): GameState? {
         if (state.winner != null) return null
         val validMoves = getValidMoves(state, from)
@@ -164,6 +242,26 @@ object ChineseCheckersEngine {
             playerSlot = activePlayer.slot
         )
 
+        if (state.gameMode == GameMode.ARCANE) {
+            val finalized = ArcaneEngine.finalizeMove(
+                previousState = state,
+                nextBoard = nextBoard,
+                from = from,
+                to = to,
+                path = move.path,
+                hasWon = hasWon,
+                random = random
+            )
+            return state.copy(
+                board = finalized.board,
+                currentTurnIndex = finalized.nextTurnIndex,
+                winner = if (hasWon) activePlayer else null,
+                moveCount = state.moveCount + 1,
+                lastMove = move,
+                arcane = finalized.arcane
+            )
+        }
+
         val nextTurnIndex = if (hasWon) {
             state.currentTurnIndex
         } else {
@@ -177,6 +275,32 @@ object ChineseCheckersEngine {
             moveCount = state.moveCount + 1,
             lastMove = move
         )
+    }
+
+    /**
+     * Skips the active player's turn when the optional 60-second turn timer expires.
+     * Clears any single-turn arcane buffs/decoy, ticks active arcane durations, and advances to the next player.
+     */
+    fun applyTurnTimeout(
+        state: GameState,
+        random: kotlin.random.Random = kotlin.random.Random.Default
+    ): GameState? {
+        if (state.winner != null) return null
+        if (state.players.size < 2) return null
+
+        if (state.gameMode == GameMode.ARCANE) {
+            val (nextTurnIndex, nextArcane) = ArcaneEngine.finalizeTurnTimeout(
+                previousState = state,
+                random = random
+            )
+            return state.copy(
+                currentTurnIndex = nextTurnIndex,
+                arcane = nextArcane
+            )
+        }
+
+        val nextTurnIndex = nextActiveTurnIndex(state.players, state.currentTurnIndex)
+        return state.copy(currentTurnIndex = nextTurnIndex)
     }
 
     data class SurrenderResult(
@@ -233,11 +357,13 @@ object ChineseCheckersEngine {
             state.currentTurnIndex
         }
 
+        val cleanedArcane = ArcaneEngine.cleanupSurrenderedPlayer(state.arcane, playerSlot)
         val nextState = state.copy(
             board = nextBoard,
             players = nextPlayers,
             currentTurnIndex = nextTurnIndex,
-            winner = winner
+            winner = winner,
+            arcane = cleanedArcane
         )
         return SurrenderResult(
             nextState = nextState,

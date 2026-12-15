@@ -157,6 +157,7 @@ fun DamasChinasApp(
                         onPlayRoomConnectedSound = viewModel::playRoomConnectedSound,
                         onPlayVictorySound = viewModel::playVictorySound,
                         onPlayMatchEndSound = viewModel::playMatchEndSound,
+                        onPlayArcaneEventSound = { viewModel.playCrystalPopSound(2) },
                         onOpenProfile = { viewModel.setShowProfileDialog(true) },
                         onOpenRules = { viewModel.setShowRules(true) },
                         onBackHome = viewModel::navigateHome
@@ -167,6 +168,10 @@ fun DamasChinasApp(
                     colorConfig = state.localColorConfig,
                     botCount = state.localBotCount,
                     cpuDifficulty = state.cpuDifficulty,
+                    gameMode = state.localGameMode,
+                    onSelectGameMode = viewModel::setLocalGameMode,
+                    turnTimerSeconds = state.localTurnTimerSeconds,
+                    onSelectTurnTimerSeconds = viewModel::setLocalTurnTimerSeconds,
                     onSelectPlayerCount = {
                         viewModel.playMenuSound()
                         viewModel.setLocalPlayerCount(it)
@@ -291,6 +296,10 @@ fun DamasChinasApp(
                     onOpenSettings = { viewModel.setShowProfileDialog(true) },
                     onHopLanded = viewModel::playPieceHopSound,
                     onAnimationFinished = viewModel::onBoardAnimationFinished,
+                    onCastArcanePower = viewModel::castLocalArcanePower,
+                    onPlayArcaneEventSound = { viewModel.playCrystalPopSound(2) },
+                    turnRemainingSeconds = state.turnRemainingSeconds,
+                    timeoutNotice = state.timeoutNotice,
                     showChatAction = state.sessionMode != SessionMode.LOCAL,
                     unreadChatCount = state.unreadChatCount,
                     onOpenChat = {

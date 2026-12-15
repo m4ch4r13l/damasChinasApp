@@ -5,6 +5,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Icon
@@ -71,7 +73,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.game.AnimationSpeed
+import com.example.game.ArcanePower
 import com.example.game.ChineseCheckersEngine
+import com.example.game.GameMode
 import com.example.game.GameState
 import com.example.game.HexCoord
 import com.example.game.PieceStyle
@@ -96,6 +100,7 @@ fun GameTopActionBar(
     onEndMatchClick: () -> Unit,
     onRulesClick: () -> Unit,
     modifier: Modifier = Modifier,
+    gameMode: GameMode = GameMode.CLASSIC,
     showChatAction: Boolean = false,
     unreadChatCount: Int = 0,
     onChatClick: () -> Unit = {}
@@ -151,6 +156,13 @@ fun GameTopActionBar(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+        }
+
+        if (gameMode == GameMode.ARCANE) {
+            GameModeBadgePill(
+                gameMode = GameMode.ARCANE,
+                compact = true
+            )
         }
 
         Spacer(modifier = Modifier.weight(1f))
@@ -521,6 +533,7 @@ fun PlayersProgressStrip(
                     val isTurn = idx == game.currentTurnIndex && game.winner == null
                     val progress = ChineseCheckersEngine.progressCount(game, player.corner)
                     val isMe = isNetworked && player.slot == localSlot
+                    val arcane = game.arcane
                     PlayerProgressCard(
                         player = player,
                         isTurn = isTurn,
@@ -530,6 +543,9 @@ fun PlayersProgressStrip(
                         pieceStyle = pieceStyle,
                         compactTier = compactTier,
                         pipScale = pipScale,
+                        arcanePowers = arcane?.inventoryFor(player.slot).orEmpty(),
+                        hasArcaneShield = arcane?.hasShield(player.slot) == true,
+                        isArcaneSkipped = arcane?.isSkipped(player.slot) == true,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -551,6 +567,9 @@ private fun PlayerProgressCard(
     pieceStyle: PieceStyle,
     compactTier: Int,
     pipScale: Float,
+    arcanePowers: List<ArcanePower> = emptyList(),
+    hasArcaneShield: Boolean = false,
+    isArcaneSkipped: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val ui = DamasTheme.palette
@@ -755,6 +774,14 @@ private fun PlayerProgressCard(
                     color = if (isTurn) ui.accentBright else ui.textSecondary
                 )
             }
+            if (arcanePowers.isNotEmpty() || hasArcaneShield || isArcaneSkipped) {
+                MiniArcaneInventoryRow(
+                    powers = arcanePowers,
+                    hasShield = hasArcaneShield,
+                    isSkipped = isArcaneSkipped,
+                    compactTier = compactTier
+                )
+            }
         }
     }
 }
@@ -770,7 +797,12 @@ fun TurnStatusDock(
     pieceStyle: PieceStyle,
     modifier: Modifier = Modifier,
     hasLocalSurrendered: Boolean = false,
-    onShowResult: (() -> Unit)? = null
+    displayedArcaneSlot: Int = game.currentPlayer.slot,
+    arcaneTargeting: ArcaneTargetingUiState? = null,
+    onPowerSlotTapped: (ArcanePower) -> Unit = {},
+    onCancelTargeting: () -> Unit = {},
+    onShowResult: (() -> Unit)? = null,
+    turnRemainingSeconds: Int? = null
 ) {
     val displayPlayer = game.winner ?: game.currentPlayer
     val active = game.currentPlayer
@@ -779,6 +811,9 @@ fun TurnStatusDock(
     val isFinished = game.winner != null || matchEndedWithoutWinner
     val isPreviewing = !isFinished && !isMyTurn && !hasLocalSurrendered && selectedHole != null
     val hasChainJump = !isFinished && selectedHole != null && validMoves.values.any { it.size > 2 }
+    val hasTurnTimer = game.turnTimerSeconds > 0 && !isFinished && turnRemainingSeconds != null
+    val safeRemaining = (turnRemainingSeconds ?: game.turnTimerSeconds).coerceIn(0, game.turnTimerSeconds.coerceAtLeast(1))
+    val isTimerUrgent = hasTurnTimer && safeRemaining <= 10
 
     val pulse = rememberInfiniteTransition(label = "dock_beacon_pulse")
     val beaconAlpha by pulse.animateFloat(
@@ -814,8 +849,12 @@ fun TurnStatusDock(
     }
     val ui = DamasTheme.palette
     val shape = RoundedCornerShape(20.dp)
+    val showArcaneDock = game.gameMode == GameMode.ARCANE &&
+        game.arcane != null &&
+        !isFinished &&
+        !hasLocalSurrendered
 
-    Row(
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
@@ -835,6 +874,10 @@ fun TurnStatusDock(
                 shape = shape
             )
             .padding(horizontal = 13.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -992,6 +1035,42 @@ fun TurnStatusDock(
                     )
                 }
             }
+        } else if (hasTurnTimer) {
+            val mins = safeRemaining / 60
+            val secs = safeRemaining % 60
+            val formattedTime = "$mins:${secs.toString().padStart(2, '0')}"
+            val timerTint = if (isTimerUrgent) Color(0xFFFF5252) else Color(0xFFFFCA28)
+            val timerScale = if (isTimerUrgent) (0.96f + (beaconAlpha - 0.22f) * 0.22f) else 1f
+            Surface(
+                shape = CircleShape,
+                color = timerTint.copy(alpha = if (isTimerUrgent) (0.20f + beaconAlpha * 0.20f) else 0.16f),
+                border = BorderStroke(
+                    width = if (isTimerUrgent) 1.5.dp else 1.1.dp,
+                    color = timerTint.copy(alpha = if (isTimerUrgent) 0.95f else 0.65f)
+                ),
+                modifier = Modifier
+                    .scale(timerScale)
+                    .testTag("turn_timer_countdown_badge")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Timer,
+                        contentDescription = "Tiempo restante del turno",
+                        tint = timerTint,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = formattedTime,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (isTimerUrgent) Color(0xFFFFCDD2) else Color(0xFFFFF3E0)
+                    )
+                }
+            }
         } else {
             Surface(
                 shape = CircleShape,
@@ -1007,5 +1086,45 @@ fun TurnStatusDock(
                 )
             }
         }
+    }
+    if (hasTurnTimer) {
+        val targetFraction = (safeRemaining.toFloat() / game.turnTimerSeconds.toFloat()).coerceIn(0f, 1f)
+        val animatedFraction by animateFloatAsState(
+            targetValue = targetFraction,
+            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+            label = "turn_timer_bar_fraction"
+        )
+        val barColors = if (isTimerUrgent) {
+            listOf(Color(0xFFFF5252), Color(0xFFFFAB40))
+        } else {
+            listOf(ui.accent, Color(0xFFFFD54F))
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.5.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.45f))
+                .testTag("turn_timer_progress_bar")
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction = animatedFraction)
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(Brush.horizontalGradient(barColors))
+            )
+        }
+    }
+    if (showArcaneDock && game.arcane != null) {
+        ArcanePowerDockRow(
+            arcaneState = game.arcane,
+            displayedSlot = displayedArcaneSlot,
+            canCastNow = isMyTurn && displayedArcaneSlot == game.currentPlayer.slot,
+            targetingState = arcaneTargeting,
+            onPowerSlotTapped = onPowerSlotTapped,
+            onCancelTargeting = onCancelTargeting
+        )
+    }
     }
 }

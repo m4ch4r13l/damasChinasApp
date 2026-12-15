@@ -47,6 +47,32 @@
           "type": "array",
           "description": "Optional list of active StarCorner IDs (2 to 6) representing the selected opposing color lines for the room."
         },
+        "gameMode": {
+          "type": "string",
+          "enum": ["classic", "arcane"],
+          "description": "Game mode for the match: classic traditional Chinese Checkers or Batalla Arcano with runes and 12 tactical powers."
+        },
+        "arcaneState": {
+          "type": "object",
+          "description": "Optional synchronized Batalla Arcano match state ({runes, inventories, frozen, walls, shields, skipped, phantom, doubleStep, doubleFirst, shoveJump, decoy, spawnTurns, lastEvent, seq})."
+        },
+        "turnTimer": {
+          "type": "integer",
+          "description": "Optional turn timer limit in seconds (0 = unlimited, 60 = 1 minute per turn)."
+        },
+        "turnStartedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the current turn started, used for synchronized countdowns."
+        },
+        "timeoutCount": {
+          "type": "integer",
+          "description": "Monotonically increasing count of turns automatically skipped due to timer expiration."
+        },
+        "lastTimeoutName": {
+          "type": "string",
+          "description": "Display name of the player whose turn most recently timed out."
+        },
         "boardState": {
           "type": "string",
           "description": "Canonical 121-character star board notation (empty while waiting, or 121 chars of '.' and '0'..'5' matching sorted axial holes)."

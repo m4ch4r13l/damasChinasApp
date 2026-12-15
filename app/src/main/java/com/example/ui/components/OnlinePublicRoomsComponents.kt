@@ -19,6 +19,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.SmartToy
@@ -42,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.game.GameMode
 import com.example.online.OnlineRoom
 import com.example.ui.theme.DamasTheme
 import com.example.viewmodel.OnlineListUiState
@@ -290,8 +293,10 @@ fun PublicRoomsBrowserSection(
     currentUserId: String,
     presenceNowMs: Long,
     selectedFilterPlayers: Int?,
+    selectedFilterGameMode: GameMode?,
     isBusy: Boolean,
     onSelectFilterPlayers: (Int?) -> Unit,
+    onSelectFilterGameMode: (GameMode?) -> Unit,
     onJoinPublicRoom: (OnlineRoom) -> Unit,
     onCreatePublicRoomShortcut: () -> Unit,
     modifier: Modifier = Modifier
@@ -328,6 +333,82 @@ fun PublicRoomsBrowserSection(
         }
 
         Spacer(modifier = Modifier.height(10.dp))
+
+        // Game mode filter bar: Todas | Clásico | Batalla Arcano
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            val modeFilters: List<Triple<GameMode?, String, ImageVector?>> = listOf(
+                Triple(null, "Todas", null),
+                Triple(GameMode.CLASSIC, "Clásico", Icons.Rounded.GridView),
+                Triple(GameMode.ARCANE, "Batalla Arcano", Icons.Rounded.AutoAwesome)
+            )
+            modeFilters.forEach { (mode, label, icon) ->
+                val selected = selectedFilterGameMode == mode
+                val isArcane = mode == GameMode.ARCANE
+                val shape = RoundedCornerShape(11.dp)
+                val bgBrush = when {
+                    selected && isArcane -> Brush.horizontalGradient(
+                        listOf(Color(0xFF8C52FF), Color(0xFF00B8D4))
+                    )
+                    selected -> Brush.horizontalGradient(listOf(ui.accentBright, ui.accent))
+                    else -> Brush.horizontalGradient(listOf(ui.bgCardDeep, ui.bgCardDeep))
+                }
+                val borderColor = when {
+                    selected && isArcane -> Color(0xFF80DEEA)
+                    selected -> ui.accentBright
+                    isArcane -> Color(0xFF9E6BFF).copy(alpha = 0.45f)
+                    else -> ui.accent.copy(alpha = 0.24f)
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(if (isArcane) 1.35f else 0.9f)
+                        .heightIn(min = 44.dp)
+                        .clip(shape)
+                        .background(bgBrush)
+                        .border(1.dp, borderColor, shape)
+                        .clickable { onSelectFilterGameMode(mode) }
+                        .padding(horizontal = 6.dp)
+                        .testTag("public_mode_filter_${mode?.wireValue ?: "all"}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (icon != null) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = when {
+                                    selected && isArcane -> Color.White
+                                    selected -> ui.onAccent
+                                    isArcane -> Color(0xFFB388FF)
+                                    else -> ui.accent
+                                },
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = when {
+                                selected && isArcane -> Color.White
+                                selected -> ui.onAccent
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -407,10 +488,21 @@ fun PublicRoomsBrowserSection(
                 val filteredRooms = publicRoomsState.rooms.filter { room ->
                     val hasRoomOrIsMine = room.openSeatCount > 0 || currentUserId in room.memberUids
                     val matchesCount = selectedFilterPlayers == null || room.maxPlayers.toInt() == selectedFilterPlayers
-                    hasRoomOrIsMine && matchesCount
+                    val matchesMode = selectedFilterGameMode == null || room.parsedGameMode == selectedFilterGameMode
+                    hasRoomOrIsMine && matchesCount && matchesMode
                 }
 
                 if (filteredRooms.isEmpty()) {
+                    val emptyLabel = buildString {
+                        append("No hay salas públicas")
+                        if (selectedFilterGameMode != null) {
+                            append(" de ${selectedFilterGameMode.titleEs}")
+                        }
+                        if (selectedFilterPlayers != null) {
+                            append(" de $selectedFilterPlayers jugadores")
+                        }
+                        append(" esperando ahora.")
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -422,11 +514,7 @@ fun PublicRoomsBrowserSection(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = if (selectedFilterPlayers == null) {
-                                "No hay salas públicas esperando jugadores ahora."
-                            } else {
-                                "No hay salas públicas de $selectedFilterPlayers jugadores ahora."
-                            },
+                            text = emptyLabel,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -486,6 +574,7 @@ private fun PublicRoomCardItem(
         ?.ifBlank { "Anfitrión" }
         ?: "Anfitrión"
     val shape = RoundedCornerShape(14.dp)
+    val isArcane = room.parsedGameMode == GameMode.ARCANE
 
     Row(
         modifier = Modifier
@@ -493,8 +582,12 @@ private fun PublicRoomCardItem(
             .clip(shape)
             .background(ui.bgCardDeep)
             .border(
-                width = 1.dp,
-                color = if (isMember) ui.accent.copy(alpha = 0.55f) else ui.statusSuccess.copy(alpha = 0.35f),
+                width = if (isArcane) 1.3.dp else 1.dp,
+                color = when {
+                    isArcane -> Color(0xFF9E6BFF).copy(alpha = 0.68f)
+                    isMember -> ui.accent.copy(alpha = 0.55f)
+                    else -> ui.statusSuccess.copy(alpha = 0.35f)
+                },
                 shape = shape
             )
             .padding(12.dp),
@@ -573,10 +666,17 @@ private fun PublicRoomCardItem(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                room.parsedActiveCorners.forEach { corner ->
-                    MarbleDot(corner = corner, size = 10.dp)
+                GameModeBadgePill(gameMode = room.parsedGameMode, compact = true)
+                TurnTimerBadgePill(turnTimerSeconds = room.turnTimer.toInt(), compact = true)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    room.parsedActiveCorners.forEach { corner ->
+                        MarbleDot(corner = corner, size = 10.dp)
+                    }
                 }
             }
         }

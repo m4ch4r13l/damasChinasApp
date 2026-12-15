@@ -3,11 +3,13 @@ package com.example.online
 import android.content.Context
 import android.util.Log
 import com.example.R
+import com.example.game.ArcaneEngine
 import com.example.game.BoardColorConfig
 import com.example.game.ChineseCheckersBot
 import com.example.game.ChineseCheckersEngine
 import com.example.game.ColorAxis
 import com.example.game.CpuDifficulty
+import com.example.game.GameMode
 import com.example.game.GameMove
 import com.example.game.GameState
 import com.example.game.StarCorner
@@ -172,7 +174,9 @@ class OnlineRoomRepository(
         avatarId: String = "",
         botCount: Int = 0,
         cpuDifficulty: CpuDifficulty = CpuDifficulty.MEDIUM,
-        isPublic: Boolean = false
+        isPublic: Boolean = false,
+        gameMode: GameMode = GameMode.CLASSIC,
+        turnTimerSeconds: Int = 0
     ): Result<String> {
         val code = generateRoomCode()
         val path = "$COLLECTION_ONLINE_ROOMS/$code"
@@ -218,6 +222,8 @@ class OnlineRoomRepository(
                 "players" to initialPlayers.map { it.toFirestoreMap() },
                 "cpuDifficulty" to cpuDifficulty.wireValue,
                 "activeCorners" to activeCorners.map { it.id.toLong() },
+                "gameMode" to gameMode.wireValue,
+                "turnTimer" to (if (turnTimerSeconds == 60) 60L else 0L),
                 "boardState" to "",
                 "currentTurnIndex" to 0L,
                 "currentTurnUid" to uid,
@@ -599,21 +605,29 @@ class OnlineRoomRepository(
                 .sortedBy { ((it.cornerId.toInt() - hostId) + 6) % 6 }
                 .mapIndexed { idx, rec -> rec.copy(slot = idx.toLong()) }
 
-            val initialState = ChineseCheckersEngine.createInitialState(orderedClockwise.map { it.toPlayerInfo() })
+            val initialState = ChineseCheckersEngine.createInitialState(
+                players = orderedClockwise.map { it.toPlayerInfo() },
+                gameMode = room.parsedGameMode,
+                turnTimerSeconds = room.turnTimer.toInt().coerceAtLeast(0)
+            )
             val encodedBoard = ChineseCheckersEngine.encodeBoardState(initialState.board)
 
-            db.collection(COLLECTION_ONLINE_ROOMS).document(code).update(
-                mapOf(
-                    "status" to OnlineRoomStatus.PLAYING.wireValue,
-                    "players" to orderedClockwise.map { it.toFirestoreMap() },
-                    "activeCorners" to finalCorners.map { it.id.toLong() },
-                    "boardState" to encodedBoard,
-                    "currentTurnIndex" to 0L,
-                    "currentTurnUid" to orderedClockwise.first().uid,
-                    "moveCount" to 0L,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val startPayload = mutableMapOf<String, Any>(
+                "status" to OnlineRoomStatus.PLAYING.wireValue,
+                "players" to orderedClockwise.map { it.toFirestoreMap() },
+                "activeCorners" to finalCorners.map { it.id.toLong() },
+                "boardState" to encodedBoard,
+                "currentTurnIndex" to 0L,
+                "currentTurnUid" to orderedClockwise.first().uid,
+                "moveCount" to 0L,
+                "turnStartedAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            initialState.arcane?.let { arcane ->
+                startPayload["arcaneState"] = arcane.toFirestoreMap()
+            }
+
+            db.collection(COLLECTION_ONLINE_ROOMS).document(code).update(startPayload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -662,6 +676,12 @@ class OnlineRoomRepository(
                 "status" to if (nextState.winner != null) OnlineRoomStatus.FINISHED.wireValue else OnlineRoomStatus.PLAYING.wireValue,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (nextState.winner == null && nextTurnIdx.toLong() != room.currentTurnIndex) {
+                updatePayload["turnStartedAt"] = FieldValue.serverTimestamp()
+            }
+            nextState.arcane?.let { arcane ->
+                updatePayload["arcaneState"] = arcane.toFirestoreMap()
+            }
             val winner = nextState.winner
             if (winner != null) {
                 updatePayload["winnerUid"] = room.currentTurnUid
@@ -699,6 +719,74 @@ class OnlineRoomRepository(
     }
 
     /**
+     * Submits a Batalla Arcano power cast before/during the active turn without advancing `moveCount`.
+     */
+    suspend fun submitArcanePower(
+        room: OnlineRoom,
+        nextState: GameState
+    ): Result<Unit> {
+        val code = room.roomCode
+        val path = "$COLLECTION_ONLINE_ROOMS/$code"
+        return try {
+            val uid = requireUserId()
+            check(room.parsedStatus == OnlineRoomStatus.PLAYING) { "La partida no está activa." }
+            check(room.parsedGameMode == GameMode.ARCANE) { "Esta sala es de modo Clásico." }
+            val nextArcane = nextState.arcane
+                ?: return Result.failure(IllegalStateException("Estado arcano faltante."))
+            val isBotTurn = room.isCurrentTurnBot
+            if (isBotTurn) {
+                check(uid in room.memberUids) { "No perteneces a esta sala." }
+            } else {
+                check(room.currentTurnUid == uid) { "No es tu turno." }
+            }
+
+            val encodedBoard = ChineseCheckersEngine.encodeBoardState(nextState.board)
+            val updatePayload = mutableMapOf<String, Any>(
+                "boardState" to encodedBoard,
+                "arcaneState" to nextArcane.toFirestoreMap(),
+                "status" to if (nextState.winner != null) OnlineRoomStatus.FINISHED.wireValue else OnlineRoomStatus.PLAYING.wireValue,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val winner = nextState.winner
+            if (winner != null) {
+                updatePayload["winnerUid"] = room.currentTurnUid
+                updatePayload["winnerName"] = winner.name.take(30).ifBlank { "Ganador" }
+                updatePayload["endReason"] = "normal"
+            }
+
+            val docRef = db.collection(COLLECTION_ONLINE_ROOMS).document(code)
+            if (isBotTurn) {
+                val expectedSeq = room.parsedArcaneState?.actionSeq?.toLong() ?: 0L
+                db.runTransaction { transaction ->
+                    val liveSnap = transaction.get(docRef)
+                    val liveStatus = liveSnap.getString("status")
+                    val liveMoveCount = liveSnap.getLong("moveCount") ?: -1L
+                    val liveTurnUid = liveSnap.getString("currentTurnUid") ?: ""
+                    val liveArcaneMap = liveSnap.get("arcaneState") as? Map<*, *>
+                    val liveSeq = (liveArcaneMap?.get("seq") as? Number)?.toLong() ?: 0L
+                    if (
+                        liveStatus == OnlineRoomStatus.PLAYING.wireValue &&
+                        liveMoveCount == room.moveCount &&
+                        liveTurnUid == room.currentTurnUid &&
+                        liveSeq == expectedSeq
+                    ) {
+                        transaction.update(docRef, updatePayload)
+                    }
+                    null
+                }.await()
+            } else {
+                docRef.update(updatePayload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
      * Computes and atomically submits one CPU turn if [room] is currently on a bot's turn.
      * Returns the updated [OnlineRoom] snapshot from Firestore if the move was submitted, or null.
      */
@@ -709,15 +797,46 @@ class OnlineRoomRepository(
         val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() } ?: return Result.success(null)
         if (uid !in room.memberUids || room.isMemberSurrendered(uid)) return Result.success(null)
 
-        val gameState = room.toGameState() ?: return Result.success(null)
-        if (gameState.winner != null || !gameState.currentPlayer.isBot) return Result.success(null)
+        var workingState = room.toGameState() ?: return Result.success(null)
+        if (workingState.winner != null || !workingState.currentPlayer.isBot) return Result.success(null)
+
+        val botPowerChoice = ChineseCheckersBot.chooseArcanePowerAction(
+            state = workingState,
+            difficulty = room.parsedCpuDifficulty
+        )
+        if (botPowerChoice != null) {
+            val castResult = ArcaneEngine.applyPower(
+                state = workingState,
+                power = botPowerChoice.power,
+                target = botPowerChoice.target
+            )
+            if (castResult != null) {
+                val powerSubmit = submitArcanePower(room, castResult.nextState)
+                if (powerSubmit.isFailure) return Result.failure(powerSubmit.exceptionOrNull()!!)
+                workingState = castResult.nextState
+                if (workingState.winner != null) {
+                    return try {
+                        val refreshed = db.collection(COLLECTION_ONLINE_ROOMS)
+                            .document(room.roomCode)
+                            .get()
+                            .await()
+                            .toObject(OnlineRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        Result.success(refreshed)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Result.success(null)
+                    }
+                }
+            }
+        }
 
         val bestMove = ChineseCheckersBot.chooseBestMove(
-            state = gameState,
+            state = workingState,
             difficulty = room.parsedCpuDifficulty
         ) ?: return Result.success(null)
         val nextState = ChineseCheckersEngine.applyMove(
-            gameState,
+            workingState,
             bestMove.from,
             bestMove.to,
             bestMove.path
@@ -807,7 +926,7 @@ class OnlineRoomRepository(
                     } ?: updatedRecords.firstOrNull { it.uid != uid && !it.surrendered }
                         ?: throw IllegalStateException("No hay rival disponible para declarar ganador.")
 
-                    val payload = mapOf(
+                    val payload = mutableMapOf<String, Any>(
                         "status" to OnlineRoomStatus.FINISHED.wireValue,
                         "players" to updatedRecords.map { it.toFirestoreMap() },
                         "surrenderedUids" to nextSurrenderedUids,
@@ -819,6 +938,9 @@ class OnlineRoomRepository(
                         "endedByName" to me.name.take(30).ifBlank { "Jugador" },
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
+                    surrenderResult.nextState.arcane?.let { arcane ->
+                        payload["arcaneState"] = arcane.toFirestoreMap()
+                    }
                     transaction.update(docRef, payload)
                     OnlineResignOutcome(
                         matchEnded = true,
@@ -828,14 +950,18 @@ class OnlineRoomRepository(
                 } else {
                     val nextTurnIdx = surrenderResult.nextState.currentTurnIndex.coerceIn(0, updatedRecords.lastIndex)
                     val nextTurnUid = updatedRecords[nextTurnIdx].uid
-                    val payload = mapOf(
+                    val payload = mutableMapOf<String, Any>(
                         "players" to updatedRecords.map { it.toFirestoreMap() },
                         "surrenderedUids" to nextSurrenderedUids,
                         "boardState" to nextEncodedBoard,
                         "currentTurnIndex" to nextTurnIdx.toLong(),
                         "currentTurnUid" to nextTurnUid,
+                        "turnStartedAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
+                    surrenderResult.nextState.arcane?.let { arcane ->
+                        payload["arcaneState"] = arcane.toFirestoreMap()
+                    }
                     transaction.update(docRef, payload)
                     OnlineResignOutcome(
                         matchEnded = false,
@@ -858,6 +984,69 @@ class OnlineRoomRepository(
             }
 
             Result.success(outcome)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Atomically skips the current active player's turn when the 60-second turn timer expires.
+     * Transaction checks prevent duplicate skips if multiple clients detect 0:00 simultaneously.
+     */
+    suspend fun submitTurnTimeout(room: OnlineRoom): Result<Unit> {
+        val code = room.roomCode
+        val path = "$COLLECTION_ONLINE_ROOMS/$code"
+        return try {
+            val uid = requireUserId()
+            check(room.parsedStatus == OnlineRoomStatus.PLAYING) { "La partida no está activa." }
+            check(room.turnTimer == 60L) { "Esta sala no tiene límite de tiempo." }
+            check(uid in room.memberUids && !room.isMemberSurrendered(uid)) { "No perteneces activamente a esta sala." }
+
+            val docRef = db.collection(COLLECTION_ONLINE_ROOMS).document(code)
+            db.runTransaction { transaction ->
+                val liveSnap = transaction.get(docRef)
+                val liveRoom = liveSnap.toObject(
+                    OnlineRoom::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: return@runTransaction null
+
+                if (
+                    liveRoom.parsedStatus != OnlineRoomStatus.PLAYING ||
+                    liveRoom.turnTimer != 60L ||
+                    liveRoom.moveCount != room.moveCount ||
+                    liveRoom.currentTurnUid != room.currentTurnUid ||
+                    liveRoom.timeoutCount != room.timeoutCount
+                ) {
+                    return@runTransaction null
+                }
+
+                val liveGame = liveRoom.toGameState() ?: return@runTransaction null
+                if (liveGame.winner != null) return@runTransaction null
+
+                val records = liveRoom.parsedPlayers
+                val nextGame = ChineseCheckersEngine.applyTurnTimeout(liveGame) ?: return@runTransaction null
+                val nextTurnIdx = nextGame.currentTurnIndex.coerceIn(0, records.lastIndex)
+                val nextTurnUid = records[nextTurnIdx].uid
+                val timedOutName = liveGame.currentPlayer.name.take(30).ifBlank { "Jugador" }
+
+                val payload = mutableMapOf<String, Any>(
+                    "currentTurnIndex" to nextTurnIdx.toLong(),
+                    "currentTurnUid" to nextTurnUid,
+                    "turnStartedAt" to FieldValue.serverTimestamp(),
+                    "timeoutCount" to (liveRoom.timeoutCount + 1L),
+                    "lastTimeoutName" to timedOutName,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                nextGame.arcane?.let { arcane ->
+                    payload["arcaneState"] = arcane.toFirestoreMap()
+                }
+                transaction.update(docRef, payload)
+                null
+            }.await()
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

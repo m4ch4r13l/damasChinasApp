@@ -8,11 +8,15 @@ import com.example.audio.GameSoundEngine
 import com.example.data.UserPreferencesStore
 import com.example.game.AnimationSpeed
 import com.example.game.AppUiTheme
+import com.example.game.ArcaneEngine
+import com.example.game.ArcanePower
+import com.example.game.ArcanePowerTarget
 import com.example.game.BoardColorConfig
 import com.example.game.ChineseCheckersBot
 import com.example.game.ChineseCheckersEngine
 import com.example.game.ColorAxis
 import com.example.game.CpuDifficulty
+import com.example.game.GameMode
 import com.example.game.GameMove
 import com.example.game.GameState
 import com.example.game.HexCoord
@@ -49,6 +53,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class AppScreen {
     HOME,
@@ -101,9 +106,11 @@ data class DamasUiState(
     val updateCheckInProgress: Boolean = false,
     val updateStatusMessage: String? = null,
 
-    // Local setup (includes opposing color lines & player color choice)
+    // Local setup (includes opposing color lines, player color choice & game mode)
     val localColorConfig: BoardColorConfig = BoardColorConfig(playerCount = 2),
     val localBotCount: Int = 1,
+    val localGameMode: GameMode = GameMode.CLASSIC,
+    val localTurnTimerSeconds: Int = 0,
 
     // Wi-Fi server / client
     val wifiTabIsHost: Boolean = true,
@@ -145,6 +152,8 @@ data class DamasUiState(
     val canUndo: Boolean = false,
     val matchEndedWithoutWinner: Boolean = false,
     val matchEndSummary: String? = null,
+    val turnRemainingSeconds: Int? = null,
+    val timeoutNotice: String? = null,
     val roomChatMessages: List<RoomChatMessage> = emptyList(),
     val isChatOpen: Boolean = false,
     val unreadChatCount: Int = 0
@@ -171,6 +180,8 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
     private var hostHub: RoomHostHub? = null
     private var clientSession: RoomClientSession? = null
     private var botTurnJob: Job? = null
+    private var turnTimerJob: Job? = null
+    private var timeoutNoticeJob: Job? = null
     private var bannerClearJob: Job? = null
     private var animationClearJob: Job? = null
     private var cloudProfileObserveJob: Job? = null
@@ -559,6 +570,8 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
     fun navigateHome() {
         soundEngine.playMenuTap()
         botTurnJob?.cancel()
+        cancelLocalTurnTimer()
+        timeoutNoticeJob?.cancel()
         teardownNetworkSessions()
         lastLobbyPlayerCount = 0
         undoHistory.clear()
@@ -572,6 +585,8 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                 canUndo = false,
                 matchEndedWithoutWinner = false,
                 matchEndSummary = null,
+                turnRemainingSeconds = null,
+                timeoutNotice = null,
                 roomChatMessages = emptyList(),
                 isChatOpen = false,
                 unreadChatCount = 0,
@@ -625,6 +640,17 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setLocalGameMode(mode: GameMode) {
+        soundEngine.playMenuTap()
+        _uiState.update { it.copy(localGameMode = mode) }
+    }
+
+    fun setLocalTurnTimerSeconds(seconds: Int) {
+        soundEngine.playMenuTap()
+        val normalized = if (seconds == 60) 60 else 0
+        _uiState.update { it.copy(localTurnTimerSeconds = normalized) }
+    }
+
     fun startLocalMatch() {
         val state = _uiState.value
         val corners = state.localColorConfig.orderedCornersForPlayers()
@@ -649,7 +675,11 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         undoHistory.clear()
-        val initialGame = ChineseCheckersEngine.createInitialState(players)
+        val initialGame = ChineseCheckersEngine.createInitialState(
+            players = players,
+            gameMode = state.localGameMode,
+            turnTimerSeconds = state.localTurnTimerSeconds
+        )
         val autoRotation = players.first().corner.autoRotationDegrees()
         soundEngine.playRoomConnected()
         _uiState.update {
@@ -665,9 +695,12 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                 animatingMarble = null,
                 canUndo = false,
                 matchEndedWithoutWinner = false,
-                matchEndSummary = null
+                matchEndSummary = null,
+                turnRemainingSeconds = if (state.localTurnTimerSeconds > 0) state.localTurnTimerSeconds else null,
+                timeoutNotice = null
             )
         }
+        restartLocalTurnTimer()
         maybeScheduleBotTurn()
     }
 
@@ -1186,10 +1219,14 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                         "$quitterName se rindió y se retiró de la partida."
                     }
                 )
+                if (uiBefore.sessionMode == SessionMode.LOCAL && nextGame.currentTurnIndex != game.currentTurnIndex) {
+                    restartLocalTurnTimer()
+                }
                 maybeScheduleBotTurn()
                 return
             }
 
+            cancelLocalTurnTimer()
             val winner = surrenderResult.winner
             _uiState.update {
                 it.copy(
@@ -1198,7 +1235,8 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                     validMoves = emptyMap(),
                     animatingMarble = null,
                     matchEndedWithoutWinner = winner == null,
-                    matchEndSummary = "$quitterName se rindió tras ${game.moveCount} jugadas."
+                    matchEndSummary = "$quitterName se rindió tras ${game.moveCount} jugadas.",
+                    turnRemainingSeconds = null
                 )
             }
             val uiNow = _uiState.value
@@ -1209,12 +1247,14 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
             if (iWonByResign) soundEngine.playVictory() else soundEngine.playMatchEnd()
             showBanner("$quitterName se rindió.")
         } else {
+            cancelLocalTurnTimer()
             _uiState.update {
                 it.copy(
                     selectedHole = null,
                     validMoves = emptyMap(),
                     matchEndedWithoutWinner = true,
-                    matchEndSummary = "Partida finalizada por $actorName tras ${game.moveCount} jugadas."
+                    matchEndSummary = "Partida finalizada por $actorName tras ${game.moveCount} jugadas.",
+                    turnRemainingSeconds = null
                 )
             }
             soundEngine.playMatchEnd()
@@ -1256,6 +1296,14 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
 
             val tappedOwner = game.board[coord]
             if (tappedOwner == activePlayer.corner) {
+                if (game.arcane?.isFrozen(coord) == true) {
+                    showBanner("Esta ficha está congelada durante esta ronda.")
+                    return
+                }
+                if (game.arcane?.doubleStepActive == true && game.arcane.doubleStepFirstMovedTo == coord) {
+                    showBanner("En Paso Doble debes mover una ficha distinta.")
+                    return
+                }
                 if (coord == selected) {
                     soundEngine.playMenuTap()
                     _uiState.update { it.copy(selectedHole = null, validMoves = emptyMap()) }
@@ -1323,6 +1371,43 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun castLocalArcanePower(power: ArcanePower, target: ArcanePowerTarget) {
+        val ui = _uiState.value
+        val game = ui.gameState ?: return
+        if (ui.sessionMode != SessionMode.LOCAL) return
+        if (game.winner != null || ui.matchEndedWithoutWinner) return
+        if (game.gameMode != GameMode.ARCANE) return
+        if (game.currentPlayer.isBot || game.currentPlayer.isSurrendered) return
+
+        val preconditionError = ArcaneEngine.validatePowerPrecondition(game, power)
+        val castResult = ArcaneEngine.applyPower(game, power, target)
+        if (castResult == null) {
+            showBanner(preconditionError ?: "No se pudo usar este poder.", isError = true)
+            return
+        }
+        val next = castResult.nextState
+
+        undoHistory.addLast(game)
+        if (undoHistory.size > 25) undoHistory.removeFirst()
+
+        _uiState.update {
+            it.copy(
+                gameState = next,
+                selectedHole = null,
+                validMoves = emptyMap(),
+                canUndo = undoHistory.isNotEmpty()
+            )
+        }
+        val winner = next.winner
+        if (winner != null) {
+            cancelLocalTurnTimer()
+            _uiState.update { it.copy(turnRemainingSeconds = null) }
+            if (!winner.isBot) soundEngine.playVictory() else soundEngine.playMatchEnd()
+        } else {
+            soundEngine.playCrystalPop(2)
+        }
+    }
+
     fun undoLocalMove() {
         val ui = _uiState.value
         if (ui.sessionMode != SessionMode.LOCAL || undoHistory.isEmpty()) return
@@ -1337,6 +1422,7 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                 canUndo = undoHistory.isNotEmpty()
             )
         }
+        restartLocalTurnTimer()
     }
 
     private fun executeMove(
@@ -1398,6 +1484,8 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         if (next.winner != null) {
+            cancelLocalTurnTimer()
+            _uiState.update { it.copy(turnRemainingSeconds = null) }
             val winner = next.winner
             val isLocalVictory = when {
                 ui.sessionMode == SessionMode.LOCAL -> !winner.isBot
@@ -1408,6 +1496,9 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                 if (isLocalVictory) soundEngine.playVictory() else soundEngine.playMatchEnd()
             }
         } else {
+            if (ui.sessionMode == SessionMode.LOCAL && next.currentTurnIndex != current.currentTurnIndex) {
+                restartLocalTurnTimer()
+            }
             maybeScheduleBotTurn(extraDelayMs = estimatedAnimMs)
         }
     }
@@ -1444,10 +1535,46 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
 
         botTurnJob = viewModelScope.launch(Dispatchers.Default) {
             delay(extraDelayMs + 340L)
-            val latest = _uiState.value.gameState ?: return@launch
-            if (latest.winner != null || !latest.currentPlayer.isBot) return@launch
+            var workingState = _uiState.value.gameState ?: return@launch
+            if (workingState.winner != null || !workingState.currentPlayer.isBot) return@launch
+
+            val botPowerChoice = ChineseCheckersBot.chooseArcanePowerAction(
+                state = workingState,
+                difficulty = _uiState.value.cpuDifficulty
+            )
+            if (botPowerChoice != null) {
+                val castResult = ArcaneEngine.applyPower(
+                    state = workingState,
+                    power = botPowerChoice.power,
+                    target = botPowerChoice.target
+                )
+                if (castResult != null) {
+                    val postCast = castResult.nextState
+                    workingState = postCast
+                    withContext(Dispatchers.Main) {
+                        _uiState.update {
+                            it.copy(
+                                gameState = postCast,
+                                selectedHole = null,
+                                validMoves = emptyMap()
+                            )
+                        }
+                        if (postCast.winner != null) {
+                            soundEngine.playMatchEnd()
+                        } else {
+                            soundEngine.playCrystalPop(2)
+                        }
+                    }
+                    if (postCast.winner != null) return@launch
+                    delay(950L)
+                    val refreshed = _uiState.value.gameState ?: return@launch
+                    if (refreshed.winner != null || !refreshed.currentPlayer.isBot) return@launch
+                    workingState = refreshed
+                }
+            }
+
             val chosen: GameMove = ChineseCheckersBot.chooseBestMove(
-                state = latest,
+                state = workingState,
                 difficulty = _uiState.value.cpuDifficulty
             ) ?: return@launch
             launch(Dispatchers.Main) {
@@ -1571,6 +1698,82 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun restartLocalTurnTimer() {
+        cancelLocalTurnTimer()
+        val ui = _uiState.value
+        val game = ui.gameState
+        if (
+            ui.sessionMode != SessionMode.LOCAL ||
+            game == null ||
+            game.winner != null ||
+            ui.matchEndedWithoutWinner ||
+            game.turnTimerSeconds <= 0
+        ) {
+            _uiState.update { if (it.turnRemainingSeconds != null) it.copy(turnRemainingSeconds = null) else it }
+            return
+        }
+
+        val totalSec = game.turnTimerSeconds
+        val expectedMoveCount = game.moveCount
+        val expectedTurnIndex = game.currentTurnIndex
+        _uiState.update { it.copy(turnRemainingSeconds = totalSec) }
+
+        turnTimerJob = viewModelScope.launch {
+            val deadlineMs = System.currentTimeMillis() + totalSec * 1000L
+            while (true) {
+                val remMs = deadlineMs - System.currentTimeMillis()
+                val remSec = kotlin.math.ceil(remMs / 1000.0).toInt().coerceIn(0, totalSec)
+                _uiState.update { state ->
+                    if (state.turnRemainingSeconds != remSec) state.copy(turnRemainingSeconds = remSec) else state
+                }
+                if (remMs <= 0L) {
+                    handleLocalTurnTimeout(expectedMoveCount, expectedTurnIndex)
+                    break
+                }
+                delay(200L)
+            }
+        }
+    }
+
+    private fun handleLocalTurnTimeout(expectedMoveCount: Int, expectedTurnIndex: Int) {
+        val ui = _uiState.value
+        val game = ui.gameState ?: return
+        if (ui.sessionMode != SessionMode.LOCAL || game.winner != null || ui.matchEndedWithoutWinner) return
+        if (game.moveCount != expectedMoveCount || game.currentTurnIndex != expectedTurnIndex) return
+
+        val timedOutName = game.currentPlayer.name
+        val nextGame = ChineseCheckersEngine.applyTurnTimeout(game) ?: return
+        botTurnJob?.cancel()
+        _uiState.update {
+            it.copy(
+                gameState = nextGame,
+                selectedHole = null,
+                validMoves = emptyMap(),
+                animatingMarble = null
+            )
+        }
+        soundEngine.playMatchEnd()
+        showTimeoutNotice("Tiempo agotado · Turno de $timedOutName saltado")
+        restartLocalTurnTimer()
+        maybeScheduleBotTurn()
+    }
+
+    private fun cancelLocalTurnTimer() {
+        turnTimerJob?.cancel()
+        turnTimerJob = null
+    }
+
+    private fun showTimeoutNotice(text: String) {
+        timeoutNoticeJob?.cancel()
+        _uiState.update { it.copy(timeoutNotice = text) }
+        timeoutNoticeJob = viewModelScope.launch {
+            delay(3_200L)
+            _uiState.update { state ->
+                if (state.timeoutNotice == text) state.copy(timeoutNotice = null) else state
+            }
+        }
+    }
+
     private fun showBanner(message: String, isError: Boolean = false) {
         bannerClearJob?.cancel()
         _uiState.update { it.copy(banner = BannerMessage(message, isError)) }
@@ -1596,6 +1799,8 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         botTurnJob?.cancel()
+        cancelLocalTurnTimer()
+        timeoutNoticeJob?.cancel()
         teardownNetworkSessions()
         soundEngine.release()
     }

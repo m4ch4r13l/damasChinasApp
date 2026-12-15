@@ -1444,6 +1444,291 @@ test("Multi-player surrender removes marbles and continues match until <= 1 acti
   );
 });
 
+test("Batalla Arcano rooms validate gameMode, initialize runes on start, and enforce turn-gated arcane power casts", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ARC_CODE = "ARC999";
+
+  // Invalid gameMode rejected
+  await assertFails(
+    aliceDb.collection("online_rooms").doc("BADMOD").set({
+      ...makeWaitingRoomPayload(ALICE_UID),
+      roomCode: "BADMOD",
+      gameMode: "turbo_illegal",
+    })
+  );
+
+  // Valid arcane public room created
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(ARC_CODE).set({
+      ...makeWaitingRoomPayload(ALICE_UID),
+      roomCode: ARC_CODE,
+      isPublic: true,
+      gameMode: "arcane",
+    })
+  );
+
+  // Bob joins
+  await assertSucceeds(
+    bobDb.collection("online_rooms").doc(ARC_CODE).update({
+      memberUids: [ALICE_UID, BOB_UID],
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 3, host: false },
+      ],
+      updatedAt: pastTime(4000),
+    })
+  );
+
+  const initialArcane = {
+    runes: ["0,0", "1,-1", "-1,1", "2,0", "-2,0"],
+    inventories: {},
+    frozen: [],
+    walls: [],
+    shields: [],
+    skipped: [],
+    phantom: false,
+    doubleStep: false,
+    doubleFirst: "",
+    spawnTurns: 0,
+    lastPowers: {},
+    seq: 0,
+  };
+
+  // Host starts arcane match with 5 initial runes
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(ARC_CODE).update({
+      status: "playing",
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 3, host: false },
+      ],
+      boardState: makeBoardState("0", "3"),
+      arcaneState: initialArcane,
+      currentTurnIndex: 0,
+      currentTurnUid: ALICE_UID,
+      moveCount: 0,
+      updatedAt: pastTime(3500),
+    })
+  );
+
+  // Bob CANNOT cast a power out of turn
+  const castArcane = {
+    ...initialArcane,
+    shields: [0],
+    lastPowers: { "0": { power: "magic_shield", seq: 1 } },
+    lastEvent: {
+      seq: 1,
+      actorSlot: 0,
+      actorName: "Alice",
+      power: "magic_shield",
+      targetName: "",
+      blocked: false,
+      summary: "Alice activó Escudo Mágico",
+      coords: [],
+    },
+    seq: 1,
+  };
+  await assertFails(
+    bobDb.collection("online_rooms").doc(ARC_CODE).update({
+      boardState: makeBoardState("0", "3"),
+      arcaneState: castArcane,
+      status: "playing",
+      updatedAt: pastTime(3000),
+    })
+  );
+
+  // Alice CAN cast a power during her turn without incrementing moveCount
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(ARC_CODE).update({
+      boardState: makeBoardState("0", "3"),
+      arcaneState: castArcane,
+      status: "playing",
+      updatedAt: pastTime(2800),
+    })
+  );
+
+  // Alice cannot inject > 5 runes or mutate gameMode
+  await assertFails(
+    aliceDb.collection("online_rooms").doc(ARC_CODE).update({
+      boardState: makeBoardState("0", "3"),
+      arcaneState: {
+        ...castArcane,
+        runes: ["0,0", "1,0", "2,0", "3,0", "-1,0", "-2,0"],
+      },
+      status: "playing",
+      updatedAt: pastTime(2500),
+    })
+  );
+
+  // Alice submits move with updated arcaneState
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(ARC_CODE).update({
+      boardState: "." + "0".repeat(9) + "0" + ".".repeat(100) + "3".repeat(10),
+      arcaneState: {
+        ...castArcane,
+        spawnTurns: 1,
+      },
+      currentTurnIndex: 1,
+      currentTurnUid: BOB_UID,
+      moveCount: 1,
+      lastMove: { fromQ: 0, fromR: 0, toQ: 0, toR: -1, playerSlot: 0, path: ["0,0", "0,-1"] },
+      status: "playing",
+      updatedAt: pastTime(2000),
+    })
+  );
+});
+
+test("Optional 60s turnTimer validates values, supports decoy/shoveJump arcane state, and enforces authorized timeout turn skips", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const carolDb = testEnv.authenticatedContext(CAROL_UID).firestore();
+  const TIMED_CODE = "TIM601";
+  const UNTIMED_CODE = "TIM000";
+
+  // Invalid turnTimer rejected (only 0 or 60 allowed)
+  await assertFails(
+    aliceDb.collection("online_rooms").doc("BADTIM").set({
+      ...makeWaitingRoomPayload(ALICE_UID),
+      roomCode: "BADTIM",
+      turnTimer: 30,
+    })
+  );
+
+  // Valid 60-second Arcane room created
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(TIMED_CODE).set({
+      ...makeWaitingRoomPayload(ALICE_UID),
+      roomCode: TIMED_CODE,
+      gameMode: "arcane",
+      turnTimer: 60,
+    })
+  );
+
+  // Valid unlimited room created
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(UNTIMED_CODE).set({
+      ...makeWaitingRoomPayload(ALICE_UID),
+      roomCode: UNTIMED_CODE,
+      turnTimer: 0,
+    })
+  );
+
+  // Bob joins both rooms
+  for (const code of [TIMED_CODE, UNTIMED_CODE]) {
+    await assertSucceeds(
+      bobDb.collection("online_rooms").doc(code).update({
+        memberUids: [ALICE_UID, BOB_UID],
+        players: [
+          { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+          { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 3, host: false },
+        ],
+        updatedAt: pastTime(4500),
+      })
+    );
+  }
+
+  // Host starts timed Arcane match with turnStartedAt and new rune/shoveJump/decoy fields
+  const arcaneWithDecoy = {
+    runes: ["0,0:8:8", "1,-1:8:8", "-1,1:8:8", "2,0:8:8", "-2,0:8:8"],
+    inventories: { "0": ["decoy_anchor", "shove_jump"] },
+    frozen: [],
+    walls: [],
+    shields: [],
+    skipped: [],
+    phantom: false,
+    doubleStep: false,
+    doubleFirst: "",
+    shoveJump: true,
+    decoy: { c: "0,-1", s: 0, k: 0 },
+    spawnTurns: 0,
+    seq: 1,
+  };
+
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(TIMED_CODE).update({
+      status: "playing",
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 3, host: false },
+      ],
+      boardState: makeBoardState("0", "3"),
+      arcaneState: arcaneWithDecoy,
+      currentTurnIndex: 0,
+      currentTurnUid: ALICE_UID,
+      moveCount: 0,
+      turnStartedAt: pastTime(4000),
+      updatedAt: pastTime(4000),
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(UNTIMED_CODE).update({
+      status: "playing",
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 3, host: false },
+      ],
+      boardState: makeBoardState("0", "3"),
+      currentTurnIndex: 0,
+      currentTurnUid: ALICE_UID,
+      moveCount: 0,
+      turnStartedAt: pastTime(4000),
+      updatedAt: pastTime(4000),
+    })
+  );
+
+  // Timeout skip FAILS on an unlimited (turnTimer == 0) room
+  await assertFails(
+    aliceDb.collection("online_rooms").doc(UNTIMED_CODE).update({
+      currentTurnIndex: 1,
+      currentTurnUid: BOB_UID,
+      turnStartedAt: pastTime(3000),
+      timeoutCount: 1,
+      lastTimeoutName: "Alice",
+      updatedAt: pastTime(3000),
+    })
+  );
+
+  // Outsider Carol CANNOT trigger a timeout skip on the timed room
+  await assertFails(
+    carolDb.collection("online_rooms").doc(TIMED_CODE).update({
+      currentTurnIndex: 1,
+      currentTurnUid: BOB_UID,
+      turnStartedAt: pastTime(3000),
+      timeoutCount: 1,
+      lastTimeoutName: "Alice",
+      updatedAt: pastTime(3000),
+    })
+  );
+
+  // Seated member (Bob failover or Alice) CAN submit atomic timeout skip on 60s room
+  await assertSucceeds(
+    bobDb.collection("online_rooms").doc(TIMED_CODE).update({
+      currentTurnIndex: 1,
+      currentTurnUid: BOB_UID,
+      turnStartedAt: pastTime(2500),
+      timeoutCount: 1,
+      lastTimeoutName: "Alice",
+      arcaneState: {
+        ...arcaneWithDecoy,
+        shoveJump: false,
+        seq: 2,
+      },
+      updatedAt: pastTime(2500),
+    })
+  );
+
+  // Mutating turnTimer mid-match is strictly denied
+  await assertFails(
+    aliceDb.collection("online_rooms").doc(TIMED_CODE).update({
+      turnTimer: 0,
+      updatedAt: pastTime(2000),
+    })
+  );
+});
+
+
 
 
 

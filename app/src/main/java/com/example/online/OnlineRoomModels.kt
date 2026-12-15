@@ -1,8 +1,10 @@
 package com.example.online
 
 import androidx.annotation.Keep
+import com.example.game.ArcaneMatchState
 import com.example.game.ChineseCheckersEngine
 import com.example.game.CpuDifficulty
+import com.example.game.GameMode
 import com.example.game.GameMove
 import com.example.game.GameState
 import com.example.game.HexCoord
@@ -106,6 +108,7 @@ data class OnlineRoom(
     val roomCode: String = "",
     val hostUid: String = "",
     val status: String = OnlineRoomStatus.WAITING.wireValue,
+    val gameMode: String = GameMode.CLASSIC.wireValue,
     @get:PropertyName("isPublic")
     @field:PropertyName("isPublic")
     val isPublic: Boolean = false,
@@ -116,6 +119,7 @@ data class OnlineRoom(
     val cpuDifficulty: String = CpuDifficulty.MEDIUM.wireValue,
     val activeCorners: List<Long> = emptyList(),
     val boardState: String = "",
+    val arcaneState: Map<String, Any?>? = null,
     val currentTurnIndex: Long = 0L,
     val currentTurnUid: String = "",
     val moveCount: Long = 0L,
@@ -127,11 +131,21 @@ data class OnlineRoom(
     val endedByName: String? = null,
     val presence: Map<String, Any?> = emptyMap(),
     val readyMap: Map<String, Any?> = emptyMap(),
+    val turnTimer: Long = 0L,
+    @ServerTimestamp val turnStartedAt: Timestamp? = null,
+    val timeoutCount: Long = 0L,
+    val lastTimeoutName: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val parsedStatus: OnlineRoomStatus
         get() = OnlineRoomStatus.fromWire(status)
+
+    val parsedGameMode: GameMode
+        get() = GameMode.fromWire(gameMode)
+
+    val parsedArcaneState: ArcaneMatchState?
+        get() = ArcaneMatchState.fromFirestoreMap(arcaneState)
 
     val isResigned: Boolean
         get() = parsedStatus == OnlineRoomStatus.FINISHED && endReason == "resign"
@@ -290,7 +304,10 @@ data class OnlineRoom(
             currentTurnIndex = currentTurnIndex.toInt().coerceIn(0, playerInfos.lastIndex),
             winner = winner,
             moveCount = moveCount.toInt(),
-            lastMove = parsedLastMove
+            lastMove = parsedLastMove,
+            gameMode = parsedGameMode,
+            arcane = if (parsedGameMode == GameMode.ARCANE) parsedArcaneState else null,
+            turnTimerSeconds = turnTimer.toInt().coerceAtLeast(0)
         )
     }
 

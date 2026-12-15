@@ -1,5 +1,5 @@
 {
-  "version": "1.1.3",
+  "version": "1.2.0",
   "apkUrl": "https://raw.githubusercontent.com/m4ch4r13l/damasChinasApp/main/DamasChinas.apk",
-  "notas": "Mejoras en la verificación de actualizaciones y un secreto especial escondido dentro de Perfil y Ajustes ✨"
+  "notas": "Nuevo modo Batalla Arcano con 12 poderes tácticos (incluyendo Intercambio Cruzado, Ficha Señuelo, Salto con Empuje y Robo de Poder), animaciones de poderes, runas de 4 rondas, indicadores de objetivo y temporizador opcional de 1 minuto por turno en local y Online."
 }

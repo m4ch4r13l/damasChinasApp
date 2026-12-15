@@ -290,7 +290,10 @@ data class GameState(
     val currentTurnIndex: Int = 0,
     val winner: PlayerInfo? = null,
     val moveCount: Int = 0,
-    val lastMove: GameMove? = null
+    val lastMove: GameMove? = null,
+    val gameMode: GameMode = GameMode.CLASSIC,
+    val arcane: ArcaneMatchState? = null,
+    val turnTimerSeconds: Int = 0
 ) {
     val currentPlayer: PlayerInfo
         get() = players[currentTurnIndex.coerceIn(0, players.lastIndex)]

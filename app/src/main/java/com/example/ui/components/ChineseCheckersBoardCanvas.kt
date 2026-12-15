@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -42,6 +43,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.example.game.AnimationSpeed
+import com.example.game.ArcanePowerEvent
 import com.example.game.ChineseCheckersEngine
 import com.example.game.GameState
 import com.example.game.HexCoord
@@ -102,6 +104,9 @@ fun ChineseCheckersBoardCanvas(
     animationsEnabled: Boolean = true,
     animationSpeed: AnimationSpeed = AnimationSpeed.NORMAL,
     isPreviewOnly: Boolean = false,
+    arcaneTargetCoords: Set<HexCoord> = emptySet(),
+    arcaneFirstSelectedCoord: HexCoord? = null,
+    arcaneTargetColor: Color = ArcaneGlowViolet,
     onHopLanded: (hopIndex: Int) -> Unit = {},
     onAnimationFinished: (moveId: Int) -> Unit = {}
 ) {
@@ -162,8 +167,18 @@ fun ChineseCheckersBoardCanvas(
         ),
         label = "turn_beacon_alpha"
     )
+    val runeSpinDegrees by pulseTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 9000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "arcane_rune_spin"
+    )
 
     // Hop-by-hop animation state (each hop animates individually so long chains stay natural and readable)
+    val latestOnHoleTapped by rememberUpdatedState(onHoleTapped)
     val latestOnHopLanded by rememberUpdatedState(onHopLanded)
     val latestOnAnimationFinished by rememberUpdatedState(onAnimationFinished)
     val hopLocalT = remember { Animatable(0f) }
@@ -172,6 +187,82 @@ fun ChineseCheckersBoardCanvas(
     var finishedAnimId by remember { mutableIntStateOf(-1) }
     var currentHopIndex by remember { mutableIntStateOf(0) }
     var rippleTargetHole by remember { mutableStateOf<HexCoord?>(null) }
+
+    // Batalla Arcano power launch & rune pickup visual effects state
+    val arcaneVfxProgress = remember { Animatable(1f) }
+    var activeArcaneVfxEvent by remember { mutableStateOf<ArcanePowerEvent?>(null) }
+    var lastPlayedArcaneVfxSeq by remember { mutableIntStateOf(gameState.arcane?.lastEvent?.seq ?: 0) }
+    val latestArcaneEvent = gameState.arcane?.lastEvent
+
+    // Smooth vanish / spawn transition when 4-round runes recycle on the board
+    val runeTransitionProgress = remember { Animatable(1f) }
+    var trackedRuneCoords by remember { mutableStateOf(gameState.arcane?.runes.orEmpty()) }
+    var vanishingRuneCoords by remember { mutableStateOf<Set<HexCoord>>(emptySet()) }
+    var spawningRuneCoords by remember { mutableStateOf<Set<HexCoord>>(emptySet()) }
+    val currentRuneCoords = gameState.arcane?.runes.orEmpty()
+
+    LaunchedEffect(currentRuneCoords, animationsEnabled) {
+        val removed = trackedRuneCoords - currentRuneCoords
+        val added = currentRuneCoords - trackedRuneCoords
+        trackedRuneCoords = currentRuneCoords
+        if (removed.isEmpty() && added.isEmpty()) return@LaunchedEffect
+        if (!animationsEnabled) {
+            vanishingRuneCoords = emptySet()
+            spawningRuneCoords = emptySet()
+            runeTransitionProgress.snapTo(1f)
+            return@LaunchedEffect
+        }
+        vanishingRuneCoords = removed
+        spawningRuneCoords = added
+        runeTransitionProgress.snapTo(0f)
+        runeTransitionProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
+        )
+        vanishingRuneCoords = emptySet()
+        spawningRuneCoords = emptySet()
+    }
+
+    LaunchedEffect(latestArcaneEvent?.seq, animationsEnabled) {
+        val event = latestArcaneEvent
+        if (event == null) {
+            lastPlayedArcaneVfxSeq = 0
+            activeArcaneVfxEvent = null
+            arcaneVfxProgress.snapTo(1f)
+            return@LaunchedEffect
+        }
+        if (event.seq <= lastPlayedArcaneVfxSeq) return@LaunchedEffect
+        lastPlayedArcaneVfxSeq = event.seq
+
+        if (!animationsEnabled) {
+            activeArcaneVfxEvent = null
+            arcaneVfxProgress.snapTo(1f)
+            return@LaunchedEffect
+        }
+
+        activeArcaneVfxEvent = event
+        arcaneVfxProgress.snapTo(0f)
+        val durationMs = if (event.isPickup) {
+            when (animationSpeed) {
+                AnimationSpeed.SLOW -> 920
+                AnimationSpeed.NORMAL -> 740
+                AnimationSpeed.FAST -> 520
+            }
+        } else {
+            when (animationSpeed) {
+                AnimationSpeed.SLOW -> 1480
+                AnimationSpeed.NORMAL -> 1180
+                AnimationSpeed.FAST -> 840
+            }
+        }
+        arcaneVfxProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = durationMs, easing = LinearEasing)
+        )
+        if (activeArcaneVfxEvent?.seq == event.seq) {
+            activeArcaneVfxEvent = null
+        }
+    }
 
     LaunchedEffect(animatingMarble?.moveId, animationsEnabled) {
         val anim = animatingMarble
@@ -256,7 +347,7 @@ fun ChineseCheckersBoardCanvas(
                                 closestHole = hole
                             }
                         }
-                        closestHole?.let(onHoleTapped)
+                        closestHole?.let { latestOnHoleTapped(it) }
                     }
                 }
         ) {
@@ -369,6 +460,57 @@ fun ChineseCheckersBoardCanvas(
                 drawRecessedHole(pos, holeRadius, cornerTint, boardTheme)
             }
 
+            // 6b. Batalla Arcano pulsing runes (with 4-arc lifespan ring + smooth vanish/appear),
+            // Arcane Wall crystals & temporary Ficha Señuelo decoy piece
+            val arcaneState = gameState.arcane
+            if (arcaneState != null) {
+                val runeT = runeTransitionProgress.value.coerceIn(0f, 1f)
+                if (runeT < 1f && vanishingRuneCoords.isNotEmpty()) {
+                    for (vanishCoord in vanishingRuneCoords) {
+                        if (vanishCoord !in gameState.board && !arcaneState.isWall(vanishCoord)) {
+                            val pos = hexToCanvasOffset(vanishCoord, center, scale, rot)
+                            drawArcaneRuneTile(
+                                center = pos,
+                                holeRadius = holeRadius,
+                                pulse = pulse,
+                                spinDegrees = runeSpinDegrees,
+                                remainingSegments = 1,
+                                alphaMultiplier = 1f - runeT
+                            )
+                        }
+                    }
+                }
+                for (runeEntry in arcaneState.runeEntries) {
+                    val runeHole = runeEntry.coord
+                    if (runeHole !in gameState.board && !arcaneState.isWall(runeHole)) {
+                        val pos = hexToCanvasOffset(runeHole, center, scale, rot)
+                        val spawnAlpha = if (runeHole in spawningRuneCoords) runeT else 1f
+                        drawArcaneRuneTile(
+                            center = pos,
+                            holeRadius = holeRadius,
+                            pulse = pulse,
+                            spinDegrees = runeSpinDegrees,
+                            remainingSegments = runeEntry.remainingSegments,
+                            alphaMultiplier = spawnAlpha
+                        )
+                    }
+                }
+                for (wall in arcaneState.walls) {
+                    val pos = hexToCanvasOffset(wall.coord, center, scale, rot)
+                    drawArcaneWallCrystal(pos, marbleRadius, pulse)
+                }
+                val decoy = arcaneState.decoy
+                if (decoy != null && decoy.coord !in gameState.board) {
+                    val pos = hexToCanvasOffset(decoy.coord, center, scale, rot)
+                    drawArcaneDecoyPiece(
+                        center = pos,
+                        marbleRadius = marbleRadius,
+                        palette = decoy.ownerCorner.marblePalette(),
+                        pulse = pulse
+                    )
+                }
+            }
+
             // 7. Interactive constellation preview lines for multi-hop chain jumps when a marble is selected
             if (selectedHole != null && validMoves.isNotEmpty()) {
                 val chainDash = PathEffect.dashPathEffect(floatArrayOf(scale * 0.22f, scale * 0.22f))
@@ -432,23 +574,72 @@ fun ChineseCheckersBoardCanvas(
 
             // 9. Static 3D styled pieces (hide destination piece cleanly while in-flight, preventing frame-0 flash)
             val hideDest = if (isPieceInFlight) animatingMarble?.path?.lastOrNull() else null
+            val vfxEvent = activeArcaneVfxEvent
+            val vfxProgress = arcaneVfxProgress.value
+            val arcaneHiddenCoords = if (animationsEnabled && vfxEvent != null && vfxProgress < 1f) {
+                arcaneHiddenStaticCoords(vfxEvent, vfxProgress)
+            } else {
+                emptySet()
+            }
+            val shieldedCorners = if (arcaneState != null && arcaneState.shieldedSlots.isNotEmpty()) {
+                gameState.players
+                    .filter { it.slot in arcaneState.shieldedSlots && !it.isSurrendered }
+                    .mapTo(hashSetOf()) { it.corner }
+            } else {
+                emptySet()
+            }
 
             for ((hole, owner) in gameState.board) {
-                if (hole == hideDest) continue
+                if (hole == hideDest || hole in arcaneHiddenCoords) continue
                 val pos = hexToCanvasOffset(hole, center, scale, rot)
                 val isSelected = hole == selectedHole
                 val isActivePlayerPiece = owner == gameState.currentPlayer.corner && gameState.winner == null
+                val pieceCenter = if (isSelected) pos - Offset(0f, scale * 0.22f) else pos
+                val pieceRadius = if (isSelected) marbleRadius * 1.14f else marbleRadius
+
+                if (owner in shieldedCorners) {
+                    drawMagicShieldAura(pieceCenter, pieceRadius, pulse)
+                }
+
                 drawStyledPiece(
                     style = pieceStyle,
-                    center = if (isSelected) pos - Offset(0f, scale * 0.22f) else pos,
+                    center = pieceCenter,
                     shadowCenter = if (isSelected) pos + Offset(scale * 0.16f, scale * 0.36f) else pos + Offset(marbleRadius * 0.18f, marbleRadius * 0.26f),
-                    radius = if (isSelected) marbleRadius * 1.14f else marbleRadius,
+                    radius = pieceRadius,
                     palette = owner.marblePalette(),
                     isSelected = isSelected,
                     pulse = pulse,
                     subtleTurnGlow = isActivePlayerPiece && selectedHole == null,
                     filigreeBright = boardTheme.filigreeBright
                 )
+
+                if (arcaneState?.isFrozen(hole) == true) {
+                    drawFrozenChainsOverlay(pieceCenter, pieceRadius, pulse)
+                }
+            }
+
+            // 9b. Interactive power targeting rings (Batalla Arcano)
+            if (arcaneTargetCoords.isNotEmpty() || arcaneFirstSelectedCoord != null) {
+                for (targetHex in arcaneTargetCoords) {
+                    val pos = hexToCanvasOffset(targetHex, center, scale, rot)
+                    drawArcaneTargetRing(
+                        center = pos,
+                        marbleRadius = marbleRadius,
+                        accentColor = arcaneTargetColor,
+                        isFirstSelected = false,
+                        pulse = pulse
+                    )
+                }
+                if (arcaneFirstSelectedCoord != null) {
+                    val pos = hexToCanvasOffset(arcaneFirstSelectedCoord, center, scale, rot)
+                    drawArcaneTargetRing(
+                        center = pos,
+                        marbleRadius = marbleRadius,
+                        accentColor = arcaneTargetColor,
+                        isFirstSelected = true,
+                        pulse = pulse
+                    )
+                }
             }
 
             // 10. Landing shockwave ripple at each touched hole and final destination
@@ -511,6 +702,21 @@ fun ChineseCheckersBoardCanvas(
                     pulse = 1f,
                     subtleTurnGlow = false,
                     filigreeBright = boardTheme.filigreeBright
+                )
+            }
+
+            // 12. Batalla Arcano bespoke power-cast, shield-deflection & rune-pickup visual effects
+            if (animationsEnabled && vfxEvent != null && vfxProgress < 1f) {
+                drawArcanePowerVfx(
+                    event = vfxEvent,
+                    progress = vfxProgress,
+                    gameState = gameState,
+                    boardCenter = center,
+                    scale = scale,
+                    marbleRadius = marbleRadius,
+                    pieceStyle = pieceStyle,
+                    boardTheme = boardTheme,
+                    coordToPos = { hex -> hexToCanvasOffset(hex, center, scale, rot) }
                 )
             }
         }

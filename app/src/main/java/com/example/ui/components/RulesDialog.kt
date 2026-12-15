@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Hub
@@ -56,6 +57,11 @@ fun RulesDialog(onDismiss: () -> Unit) {
                     icon = Icons.Rounded.TouchApp,
                     title = "Movimientos y saltos en cadena",
                     body = "En tu turno puedes mover una canica 1 casilla adyacente libre, o saltar sobre cualquier canica (propia o rival) encadenando tantos saltos seguidos como puedas en un mismo turno. Las canicas nunca se comen."
+                )
+                RuleRow(
+                    icon = Icons.Rounded.AutoAwesome,
+                    title = "Modo Batalla Arcano (12 Poderes)",
+                    body = "Aparecen 5 runas mágicas en el hexágono central con un anillo de 4 arcos (duran 4 rondas antes de reubicarse). Termina tu turno encima de una runa para guardar hasta 2 poderes tácticos: Salto Fantasma, Paso Doble, Imán de Meta, Intercambio Cruzado, Congelar, Retroceso (1 casilla), Muro Arcano, Turno Robado, Ficha Señuelo, Escudo Mágico, Salto con Empuje y Robo de Poder. Además, puedes activar un temporizador opcional de 1 minuto por turno en cualquier modo."
                 )
                 RuleRow(
                     icon = Icons.Rounded.Public,

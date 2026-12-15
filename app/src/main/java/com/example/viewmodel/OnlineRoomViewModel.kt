@@ -3,11 +3,15 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.game.ArcaneEngine
+import com.example.game.ArcanePower
+import com.example.game.ArcanePowerTarget
 import com.example.game.BoardColorConfig
 import com.example.game.ChineseCheckersBot
 import com.example.game.ChineseCheckersEngine
 import com.example.game.ColorAxis
 import com.example.game.CpuDifficulty
+import com.example.game.GameMode
 import com.example.game.HexCoord
 import com.example.game.StarCorner
 import com.example.online.OnlineRoom
@@ -85,7 +89,10 @@ enum class OnlineLobbyTab {
 data class OnlineFeatureUiState(
     val lobbyTab: OnlineLobbyTab = OnlineLobbyTab.PUBLIC_ROOMS,
     val createIsPublic: Boolean = false,
+    val createGameMode: GameMode = GameMode.CLASSIC,
+    val createTurnTimerSeconds: Int = 0,
     val publicFilterPlayers: Int? = null,
+    val publicFilterGameMode: GameMode? = null,
     val createColorConfig: BoardColorConfig = BoardColorConfig(playerCount = 2),
     val createBotCount: Int = 0,
     val createCpuDifficulty: CpuDifficulty = CpuDifficulty.MEDIUM,
@@ -99,6 +106,8 @@ data class OnlineFeatureUiState(
     val boardRotationDegrees: Float = 0f,
     val hasAutoRotatedForRoom: String? = null,
     val animatingMarble: AnimatingMarble? = null,
+    val turnRemainingSeconds: Int? = null,
+    val timeoutNotice: String? = null,
     val chatMessages: List<RoomChatMessage> = emptyList(),
     val isChatOpen: Boolean = false,
     val isSendingChat: Boolean = false,
@@ -153,6 +162,13 @@ class OnlineRoomViewModel(
     private val knownChatMessageIds = mutableSetOf<String>()
     private var surrenderedBaselineRoomCode: String? = null
     private val knownSurrenderedUids = mutableSetOf<String>()
+    private var onlineTurnTimerJob: Job? = null
+    private var timeoutNoticeJob: Job? = null
+    private var timeoutBaselineRoomCode: String? = null
+    private var lastObservedTimeoutCount: Long = 0L
+    private var submittedTimeoutKey: String? = null
+    private var localTurnFallbackKey: String? = null
+    private var localTurnStartedFallbackMs: Long = 0L
 
     val myRoomsState: StateFlow<OnlineListUiState> = repository.observeMyRooms(currentUserId)
         .map<List<OnlineRoom>, OnlineListUiState> { rooms ->
@@ -480,17 +496,22 @@ class OnlineRoomViewModel(
         if (currentCode != null && room == null) {
             stopPresenceHeartbeat()
             cancelOnlineBotTurn()
+            cancelOnlineTurnTimer()
             activeRoomCodeFlow.value = null
             lastObservedMoveCount = -1L
             surrenderedBaselineRoomCode = null
             knownSurrenderedUids.clear()
+            timeoutBaselineRoomCode = null
+            lastObservedTimeoutCount = 0L
+            submittedTimeoutKey = null
             _uiState.update {
                 it.copy(
                     activeRoomCode = null,
                     activeRoom = null,
                     selectedHole = null,
                     validMoves = emptyMap(),
-                    animatingMarble = null
+                    animatingMarble = null,
+                    turnRemainingSeconds = null
                 )
             }
             showBanner("El anfitrión cerró la sala.")
@@ -500,10 +521,26 @@ class OnlineRoomViewModel(
         if (room == null) {
             stopPresenceHeartbeat()
             cancelOnlineBotTurn()
+            cancelOnlineTurnTimer()
             surrenderedBaselineRoomCode = null
             knownSurrenderedUids.clear()
-            _uiState.update { it.copy(activeRoom = null) }
+            timeoutBaselineRoomCode = null
+            lastObservedTimeoutCount = 0L
+            submittedTimeoutKey = null
+            _uiState.update { it.copy(activeRoom = null, turnRemainingSeconds = null) }
             return
+        }
+
+        if (timeoutBaselineRoomCode != room.roomCode) {
+            timeoutBaselineRoomCode = room.roomCode
+            lastObservedTimeoutCount = room.timeoutCount
+        } else if (room.timeoutCount > lastObservedTimeoutCount) {
+            lastObservedTimeoutCount = room.timeoutCount
+            val who = room.lastTimeoutName?.takeIf { it.isNotBlank() }
+            showTimeoutNotice(
+                if (who != null) "Tiempo agotado · Turno de $who saltado"
+                else "Tiempo agotado · Turno saltado"
+            )
         }
 
         if (surrenderedBaselineRoomCode != room.roomCode) {
@@ -569,8 +606,13 @@ class OnlineRoomViewModel(
             } else {
                 null
             }
+            val isMyTurn = room.currentTurnUid == currentUserId
             val refreshedMoves = if (keepSelected != null && gameState != null && myCorner != null) {
-                ChineseCheckersEngine.getPreviewMoves(gameState, keepSelected, myCorner)
+                if (isMyTurn) {
+                    ChineseCheckersEngine.getValidMoves(gameState, keepSelected)
+                } else {
+                    ChineseCheckersEngine.getPreviewMoves(gameState, keepSelected, myCorner)
+                }
             } else {
                 emptyMap()
             }
@@ -584,6 +626,7 @@ class OnlineRoomViewModel(
             )
         }
         syncPresenceHeartbeat()
+        syncOnlineTurnTimer(room)
         maybeScheduleOnlineBotTurn(room)
     }
 
@@ -595,8 +638,20 @@ class OnlineRoomViewModel(
         _uiState.update { it.copy(createIsPublic = isPublic) }
     }
 
+    fun selectCreateGameMode(mode: GameMode) {
+        _uiState.update { it.copy(createGameMode = mode) }
+    }
+
+    fun selectCreateTurnTimerSeconds(seconds: Int) {
+        _uiState.update { it.copy(createTurnTimerSeconds = if (seconds == 60) 60 else 0) }
+    }
+
     fun selectPublicFilterPlayers(playerCount: Int?) {
         _uiState.update { it.copy(publicFilterPlayers = playerCount) }
+    }
+
+    fun selectPublicFilterGameMode(mode: GameMode?) {
+        _uiState.update { it.copy(publicFilterGameMode = mode) }
     }
 
     fun setWaitingRoomVisibility(isPublic: Boolean) {
@@ -837,9 +892,20 @@ class OnlineRoomViewModel(
         val botCount = _uiState.value.createBotCount
         val cpuDifficulty = _uiState.value.createCpuDifficulty
         val isPublic = _uiState.value.createIsPublic
+        val gameMode = _uiState.value.createGameMode
+        val turnTimerSeconds = _uiState.value.createTurnTimerSeconds
         _uiState.update { it.copy(isBusy = true) }
         viewModelScope.launch {
-            val result = repository.createRoom(name, config, avatarId, botCount, cpuDifficulty, isPublic)
+            val result = repository.createRoom(
+                playerName = name,
+                colorConfig = config,
+                avatarId = avatarId,
+                botCount = botCount,
+                cpuDifficulty = cpuDifficulty,
+                isPublic = isPublic,
+                gameMode = gameMode,
+                turnTimerSeconds = turnTimerSeconds
+            )
             result.fold(
                 onSuccess = { code ->
                     lastObservedMoveCount = -1L
@@ -965,8 +1031,13 @@ class OnlineRoomViewModel(
         val code = room?.roomCode ?: _uiState.value.activeRoomCode
         stopPresenceHeartbeat()
         cancelOnlineBotTurn()
+        cancelOnlineTurnTimer()
+        timeoutNoticeJob?.cancel()
         activeRoomCodeFlow.value = null
         lastObservedMoveCount = -1L
+        timeoutBaselineRoomCode = null
+        lastObservedTimeoutCount = 0L
+        submittedTimeoutKey = null
         _uiState.update {
             it.copy(
                 activeRoomCode = null,
@@ -974,7 +1045,9 @@ class OnlineRoomViewModel(
                 selectedHole = null,
                 validMoves = emptyMap(),
                 animatingMarble = null,
-                hasAutoRotatedForRoom = null
+                hasAutoRotatedForRoom = null,
+                turnRemainingSeconds = null,
+                timeoutNotice = null
             )
         }
         withContext(NonCancellable) {
@@ -991,8 +1064,13 @@ class OnlineRoomViewModel(
         val code = room?.roomCode ?: _uiState.value.activeRoomCode
         stopPresenceHeartbeat()
         cancelOnlineBotTurn()
+        cancelOnlineTurnTimer()
+        timeoutNoticeJob?.cancel()
         activeRoomCodeFlow.value = null
         lastObservedMoveCount = -1L
+        timeoutBaselineRoomCode = null
+        lastObservedTimeoutCount = 0L
+        submittedTimeoutKey = null
         _uiState.update {
             it.copy(
                 activeRoomCode = null,
@@ -1000,7 +1078,9 @@ class OnlineRoomViewModel(
                 selectedHole = null,
                 validMoves = emptyMap(),
                 animatingMarble = null,
-                hasAutoRotatedForRoom = null
+                hasAutoRotatedForRoom = null,
+                turnRemainingSeconds = null,
+                timeoutNotice = null
             )
         }
         if (room != null && room.parsedStatus == OnlineRoomStatus.WAITING) {
@@ -1065,7 +1145,8 @@ class OnlineRoomViewModel(
             return
         }
 
-        val turnKey = "${room.roomCode}:${room.moveCount}:${room.currentTurnUid}"
+        val arcaneSeq = room.parsedArcaneState?.actionSeq ?: 0
+        val turnKey = "${room.roomCode}:${room.moveCount}:${room.currentTurnUid}:$arcaneSeq"
         if (failedBotTurnKey != turnKey) {
             failedBotTurnKey = null
             failedBotTurnAttempts = 0
@@ -1085,6 +1166,7 @@ class OnlineRoomViewModel(
                 latestRoom.roomCode != room.roomCode ||
                 latestRoom.moveCount != room.moveCount ||
                 latestRoom.currentTurnUid != room.currentTurnUid ||
+                (latestRoom.parsedArcaneState?.actionSeq ?: 0) != arcaneSeq ||
                 latestRoom.parsedStatus != OnlineRoomStatus.PLAYING ||
                 latestRoom.isMemberSurrendered(currentUserId) ||
                 !latestRoom.isCurrentTurnBot
@@ -1094,6 +1176,43 @@ class OnlineRoomViewModel(
 
             val gameState = latestRoom.toGameState() ?: return@launch
             if (gameState.winner != null || !gameState.currentPlayer.isBot) return@launch
+
+            val botPowerChoice = withContext(Dispatchers.Default) {
+                ChineseCheckersBot.chooseArcanePowerAction(
+                    state = gameState,
+                    difficulty = latestRoom.parsedCpuDifficulty
+                )
+            }
+            if (botPowerChoice != null) {
+                val castResult = ArcaneEngine.applyPower(
+                    state = gameState,
+                    power = botPowerChoice.power,
+                    target = botPowerChoice.target
+                )
+                if (castResult != null) {
+                    val powerResult = repository.submitArcanePower(latestRoom, castResult.nextState)
+                    powerResult.fold(
+                        onSuccess = {
+                            failedBotTurnKey = null
+                            failedBotTurnAttempts = 0
+                        },
+                        onFailure = { error ->
+                            scheduledBotTurnKey = null
+                            failedBotTurnKey = turnKey
+                            failedBotTurnAttempts++
+                            Log.w(
+                                TAG,
+                                "Online CPU arcane power submit failed (attempt $failedBotTurnAttempts) for ${latestRoom.roomCode}",
+                                error
+                            )
+                            if (failedBotTurnAttempts < MAX_BOT_SUBMIT_RETRIES) {
+                                maybeScheduleOnlineBotTurn(_uiState.value.activeRoom)
+                            }
+                        }
+                    )
+                    return@launch
+                }
+            }
 
             val bestMove = withContext(Dispatchers.Default) {
                 ChineseCheckersBot.chooseBestMove(
@@ -1138,6 +1257,86 @@ class OnlineRoomViewModel(
         }
     }
 
+    private fun syncOnlineTurnTimer(room: OnlineRoom?) {
+        if (
+            room == null ||
+            room.parsedStatus != OnlineRoomStatus.PLAYING ||
+            room.turnTimer <= 0L
+        ) {
+            cancelOnlineTurnTimer()
+            _uiState.update { if (it.turnRemainingSeconds != null) it.copy(turnRemainingSeconds = null) else it }
+            return
+        }
+
+        val turnKey = "${room.roomCode}:${room.moveCount}:${room.currentTurnIndex}:${room.timeoutCount}"
+        if (localTurnFallbackKey != turnKey) {
+            localTurnFallbackKey = turnKey
+            localTurnStartedFallbackMs = System.currentTimeMillis()
+        }
+
+        val rawStartMs = (room.turnStartedAt ?: room.updatedAt)?.toDate()?.time ?: localTurnStartedFallbackMs
+        val nowMs = System.currentTimeMillis()
+        val startedAtMs = if (rawStartMs > nowMs + 5_000L) nowMs else rawStartMs
+        val totalSec = room.turnTimer.toInt().coerceAtLeast(1)
+        val totalMs = totalSec * 1000L
+
+        cancelOnlineTurnTimer()
+        onlineTurnTimerJob = viewModelScope.launch {
+            while (isActive) {
+                val elapsedMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(0L)
+                val remMs = (totalMs - elapsedMs).coerceAtLeast(0L)
+                val remSec = kotlin.math.ceil(remMs / 1000.0).toInt().coerceIn(0, totalSec)
+                _uiState.update { state ->
+                    if (state.turnRemainingSeconds != remSec) state.copy(turnRemainingSeconds = remSec) else state
+                }
+
+                val isMyTurn = room.currentTurnUid == currentUserId
+                val canSubmitTimeout = currentUserId in room.memberUids && !room.isMemberSurrendered(currentUserId)
+                val triggerThresholdMs = if (isMyTurn) totalMs else totalMs + 3_000L
+                if (elapsedMs >= triggerThresholdMs && canSubmitTimeout && submittedTimeoutKey != turnKey) {
+                    submittedTimeoutKey = turnKey
+                    if (isMyTurn) {
+                        _uiState.update { it.copy(selectedHole = null, validMoves = emptyMap()) }
+                    }
+                    val latest = _uiState.value.activeRoom
+                    if (
+                        latest != null &&
+                        latest.roomCode == room.roomCode &&
+                        latest.parsedStatus == OnlineRoomStatus.PLAYING &&
+                        latest.moveCount == room.moveCount &&
+                        latest.currentTurnIndex == room.currentTurnIndex &&
+                        latest.timeoutCount == room.timeoutCount
+                    ) {
+                        val res = repository.submitTurnTimeout(latest)
+                        if (res.isFailure) {
+                            delay(2_000L)
+                            if (submittedTimeoutKey == turnKey) {
+                                submittedTimeoutKey = null
+                            }
+                        }
+                    }
+                }
+                delay(250L)
+            }
+        }
+    }
+
+    private fun cancelOnlineTurnTimer() {
+        onlineTurnTimerJob?.cancel()
+        onlineTurnTimerJob = null
+    }
+
+    private fun showTimeoutNotice(text: String) {
+        timeoutNoticeJob?.cancel()
+        _uiState.update { it.copy(timeoutNotice = text) }
+        timeoutNoticeJob = viewModelScope.launch {
+            delay(3_200L)
+            _uiState.update { state ->
+                if (state.timeoutNotice == text) state.copy(timeoutNotice = null) else state
+            }
+        }
+    }
+
     private fun cancelOnlineBotTurn() {
         onlineBotTurnJob?.cancel()
         onlineBotTurnJob = null
@@ -1147,6 +1346,8 @@ class OnlineRoomViewModel(
     override fun onCleared() {
         stopPresenceHeartbeat()
         cancelOnlineBotTurn()
+        cancelOnlineTurnTimer()
+        timeoutNoticeJob?.cancel()
         backgroundBotJobs.values.forEach { it.cancel() }
         backgroundBotJobs.clear()
         super.onCleared()
@@ -1268,6 +1469,14 @@ class OnlineRoomViewModel(
 
             val tappedOwner = game.board[coord]
             if (tappedOwner == game.currentPlayer.corner) {
+                if (game.arcane?.isFrozen(coord) == true) {
+                    showBanner("Esta ficha está congelada durante esta ronda.")
+                    return
+                }
+                if (game.arcane?.doubleStepActive == true && game.arcane.doubleStepFirstMovedTo == coord) {
+                    showBanner("En Paso Doble debes mover una ficha distinta.")
+                    return
+                }
                 if (coord == selected) {
                     _uiState.update { it.copy(selectedHole = null, validMoves = emptyMap()) }
                 } else {
@@ -1315,6 +1524,48 @@ class OnlineRoomViewModel(
 
         if (selected != null) {
             _uiState.update { it.copy(selectedHole = null, validMoves = emptyMap()) }
+        }
+    }
+
+    fun castArcanePower(power: ArcanePower, target: ArcanePowerTarget) {
+        val ui = _uiState.value
+        val room = ui.activeRoom ?: return
+        if (ui.isSubmittingMove) return
+        if (room.parsedStatus != OnlineRoomStatus.PLAYING) return
+        if (room.parsedGameMode != GameMode.ARCANE) return
+        if (room.isMemberSurrendered(currentUserId)) return
+        if (room.currentTurnUid != currentUserId) {
+            showBanner("Solo puedes usar poderes en tu turno.", isError = true)
+            return
+        }
+
+        val game = room.toGameState() ?: return
+        if (game.winner != null) return
+
+        val preconditionError = ArcaneEngine.validatePowerPrecondition(game, power)
+        val castResult = ArcaneEngine.applyPower(game, power, target)
+        if (castResult == null) {
+            showBanner(preconditionError ?: "No se pudo usar este poder.", isError = true)
+            return
+        }
+        val nextState = castResult.nextState
+
+        _uiState.update {
+            it.copy(
+                isSubmittingMove = true,
+                selectedHole = null,
+                validMoves = emptyMap()
+            )
+        }
+        viewModelScope.launch {
+            val result = repository.submitArcanePower(room, nextState)
+            _uiState.update { it.copy(isSubmittingMove = false) }
+            result.onFailure { error ->
+                showBanner(
+                    friendlyFirestoreErrorMessage(error, "No se pudo sincronizar el poder arcano."),
+                    isError = true
+                )
+            }
         }
     }
 

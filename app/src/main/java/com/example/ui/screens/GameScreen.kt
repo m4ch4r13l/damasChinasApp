@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material.icons.rounded.TimerOff
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -59,11 +60,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import android.os.Build
 import androidx.compose.ui.draw.blur
+import androidx.compose.runtime.LaunchedEffect
 import com.example.game.AnimationSpeed
 import com.example.game.AppUiTheme
+import com.example.game.ArcaneEngine
+import com.example.game.ArcanePower
+import com.example.game.ArcanePowerTarget
+import com.example.game.ArcaneTargetingKind
+import com.example.game.GameMode
 import com.example.game.HexCoord
 import com.example.game.PieceStyle
 import com.example.ui.components.AppearanceCustomizerModal
+import com.example.ui.components.ArcaneAnnouncementBanner
+import com.example.ui.components.ArcaneGlowViolet
+import com.example.ui.components.ArcanePowerDetailModal
+import com.example.ui.components.ArcaneTargetingUiState
 import com.example.ui.components.BoardThemePickerBar
 import com.example.ui.components.BoardVisualTheme
 import com.example.ui.components.ChineseCheckersBoardCanvas
@@ -75,6 +86,7 @@ import com.example.ui.components.marblePalette
 import com.example.ui.theme.DamasTheme
 import com.example.viewmodel.DamasUiState
 import com.example.viewmodel.SessionMode
+import kotlinx.coroutines.delay
 
 @Composable
 fun GameScreen(
@@ -89,6 +101,8 @@ fun GameScreen(
     roomCodeBadge: String? = null,
     onSurrenderMatch: () -> Unit = {},
     onTerminateMatch: () -> Unit = {},
+    onCastArcanePower: (ArcanePower, ArcanePowerTarget) -> Unit = { _, _ -> },
+    onPlayArcaneEventSound: () -> Unit = {},
     uiTheme: AppUiTheme = state.uiTheme,
     boardTheme: BoardVisualTheme = state.boardTheme,
     pieceStyle: PieceStyle = state.pieceStyle,
@@ -104,7 +118,9 @@ fun GameScreen(
     onAnimationFinished: (Int) -> Unit = {},
     showChatAction: Boolean = false,
     unreadChatCount: Int = 0,
-    onOpenChat: () -> Unit = {}
+    onOpenChat: () -> Unit = {},
+    turnRemainingSeconds: Int? = null,
+    timeoutNotice: String? = null
 ) {
     val game = state.gameState ?: return
     val ui = DamasTheme.palette
@@ -115,6 +131,10 @@ fun GameScreen(
     var showThemePicker by remember { mutableStateOf(false) }
     var showAppearanceModal by remember { mutableStateOf(false) }
     var isInspectingFinalBoard by remember(isMatchOver) { mutableStateOf(false) }
+    var inspectedArcanePower by remember { mutableStateOf<ArcanePower?>(null) }
+    var arcaneTargeting by remember { mutableStateOf<ArcaneTargetingUiState?>(null) }
+    var showArcaneBanner by remember { mutableStateOf(false) }
+    var lastShownArcaneSeq by remember { mutableStateOf(game.arcane?.lastEvent?.seq ?: 0) }
 
     val activeAccent by animateColorAsState(
         targetValue = (game.winner ?: game.currentPlayer).corner.marblePalette().primary,
@@ -129,6 +149,7 @@ fun GameScreen(
 
     BackHandler {
         when {
+            arcaneTargeting != null -> arcaneTargeting = null
             isMatchOver && isInspectingFinalBoard -> isInspectingFinalBoard = false
             isMatchOver -> onExitToHome()
             else -> showMatchOptionsDialog = true
@@ -149,6 +170,71 @@ fun GameScreen(
     }
     val isPreviewOnly = !isMyTurn && state.selectedHole != null
     val showVictoryOverlay = isMatchOver && !isInspectingFinalBoard && state.animatingMarble == null
+
+    val displayedArcaneSlot = remember(state.sessionMode, state.localSlot, game.currentPlayer.slot, game.players) {
+        if (state.sessionMode == SessionMode.LOCAL) {
+            if (!game.currentPlayer.isBot) game.currentPlayer.slot
+            else game.players.firstOrNull { !it.isBot && !it.isSurrendered }?.slot ?: game.currentPlayer.slot
+        } else {
+            state.localSlot
+        }
+    }
+
+    LaunchedEffect(game.currentTurnIndex, isMatchOver, game.arcane?.actionSeq, timeoutNotice) {
+        arcaneTargeting = null
+    }
+
+    val latestArcaneEvent = game.arcane?.lastEvent
+    LaunchedEffect(latestArcaneEvent?.seq) {
+        val seq = latestArcaneEvent?.seq ?: return@LaunchedEffect
+        if (seq > lastShownArcaneSeq) {
+            lastShownArcaneSeq = seq
+            showArcaneBanner = true
+            onPlayArcaneEventSound()
+            delay(3200L)
+            showArcaneBanner = false
+        }
+    }
+
+    val arcaneTargetCoords = remember(game, arcaneTargeting) {
+        val targeting = arcaneTargeting ?: return@remember emptySet()
+        ArcaneEngine.getSelectableBoardTargets(game, targeting.power, targeting.firstCoord)
+    }
+
+    val effectiveHoleTapHandler: (HexCoord) -> Unit = { tapped ->
+        val targeting = arcaneTargeting
+        if (targeting != null) {
+            when (targeting.power.targetingKind) {
+                ArcaneTargetingKind.SELECT_ENEMY_MARBLE,
+                ArcaneTargetingKind.SELECT_EMPTY_TILE,
+                ArcaneTargetingKind.SELECT_EMPTY_CENTER_TILE -> {
+                    if (tapped in arcaneTargetCoords) {
+                        arcaneTargeting = null
+                        onCastArcanePower(targeting.power, ArcanePowerTarget.SingleCoord(tapped))
+                    }
+                }
+                ArcaneTargetingKind.SELECT_OWN_AND_ENEMY_MARBLE -> {
+                    val first = targeting.firstCoord
+                    if (first == null) {
+                        if (tapped in arcaneTargetCoords) {
+                            arcaneTargeting = targeting.copy(firstCoord = tapped)
+                        }
+                    } else if (tapped == first) {
+                        arcaneTargeting = targeting.copy(firstCoord = null)
+                    } else if (tapped in arcaneTargetCoords) {
+                        arcaneTargeting = null
+                        onCastArcanePower(targeting.power, ArcanePowerTarget.CoordPair(first, tapped))
+                    }
+                }
+                else -> {
+                    arcaneTargeting = null
+                    onHoleTapped(tapped)
+                }
+            }
+        } else {
+            onHoleTapped(tapped)
+        }
+    }
 
     val blurModifier = if (showAppearanceModal && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         Modifier.blur(5.dp)
@@ -216,6 +302,7 @@ fun GameScreen(
                                 onUndoClick = onUndoMove,
                                 onEndMatchClick = { showMatchOptionsDialog = true },
                                 onRulesClick = onOpenRules,
+                                gameMode = game.gameMode,
                                 showChatAction = showChatAction,
                                 unreadChatCount = unreadChatCount,
                                 onChatClick = onOpenChat
@@ -246,9 +333,14 @@ fun GameScreen(
                                 boardTheme = boardTheme,
                                 pieceStyle = pieceStyle,
                                 hasLocalSurrendered = hasLocalSurrendered,
+                                displayedArcaneSlot = displayedArcaneSlot,
+                                arcaneTargeting = arcaneTargeting,
+                                onPowerSlotTapped = { inspectedArcanePower = it },
+                                onCancelTargeting = { arcaneTargeting = null },
                                 onShowResult = if (isMatchOver && isInspectingFinalBoard) {
                                     { isInspectingFinalBoard = false }
-                                } else null
+                                } else null,
+                                turnRemainingSeconds = turnRemainingSeconds
                             )
                             PlayersProgressStrip(
                                 game = game,
@@ -267,16 +359,19 @@ fun GameScreen(
 
                     ChineseCheckersBoardCanvas(
                         gameState = game,
-                        selectedHole = state.selectedHole,
-                        validMoves = state.validMoves,
+                        selectedHole = if (arcaneTargeting != null) null else state.selectedHole,
+                        validMoves = if (arcaneTargeting != null) emptyMap() else state.validMoves,
                         rotationDegrees = state.boardRotationDegrees,
                         animatingMarble = state.animatingMarble,
-                        onHoleTapped = onHoleTapped,
+                        onHoleTapped = effectiveHoleTapHandler,
                         boardTheme = boardTheme,
                         pieceStyle = pieceStyle,
                         animationsEnabled = animationsEnabled,
                         animationSpeed = animationSpeed,
                         isPreviewOnly = isPreviewOnly,
+                        arcaneTargetCoords = arcaneTargetCoords,
+                        arcaneFirstSelectedCoord = arcaneTargeting?.firstCoord,
+                        arcaneTargetColor = arcaneTargeting?.power?.accentColor ?: ArcaneGlowViolet,
                         onHopLanded = onHopLanded,
                         onAnimationFinished = onAnimationFinished,
                         modifier = Modifier
@@ -306,6 +401,7 @@ fun GameScreen(
                         onUndoClick = onUndoMove,
                         onEndMatchClick = { showMatchOptionsDialog = true },
                         onRulesClick = onOpenRules,
+                        gameMode = game.gameMode,
                         showChatAction = showChatAction,
                         unreadChatCount = unreadChatCount,
                         onChatClick = onOpenChat,
@@ -344,16 +440,19 @@ fun GameScreen(
 
                     ChineseCheckersBoardCanvas(
                         gameState = game,
-                        selectedHole = state.selectedHole,
-                        validMoves = state.validMoves,
+                        selectedHole = if (arcaneTargeting != null) null else state.selectedHole,
+                        validMoves = if (arcaneTargeting != null) emptyMap() else state.validMoves,
                         rotationDegrees = state.boardRotationDegrees,
                         animatingMarble = state.animatingMarble,
-                        onHoleTapped = onHoleTapped,
+                        onHoleTapped = effectiveHoleTapHandler,
                         boardTheme = boardTheme,
                         pieceStyle = pieceStyle,
                         animationsEnabled = animationsEnabled,
                         animationSpeed = animationSpeed,
                         isPreviewOnly = isPreviewOnly,
+                        arcaneTargetCoords = arcaneTargetCoords,
+                        arcaneFirstSelectedCoord = arcaneTargeting?.firstCoord,
+                        arcaneTargetColor = arcaneTargeting?.power?.accentColor ?: ArcaneGlowViolet,
                         onHopLanded = onHopLanded,
                         onAnimationFinished = onAnimationFinished,
                         modifier = Modifier
@@ -370,12 +469,65 @@ fun GameScreen(
                         boardTheme = boardTheme,
                         pieceStyle = pieceStyle,
                         hasLocalSurrendered = hasLocalSurrendered,
+                        displayedArcaneSlot = displayedArcaneSlot,
+                        arcaneTargeting = arcaneTargeting,
+                        onPowerSlotTapped = { inspectedArcanePower = it },
+                        onCancelTargeting = { arcaneTargeting = null },
                         onShowResult = if (isMatchOver && isInspectingFinalBoard) {
                             { isInspectingFinalBoard = false }
                         } else null,
+                        turnRemainingSeconds = turnRemainingSeconds,
                         modifier = Modifier
                             .widthIn(max = 600.dp)
                             .padding(horizontal = 4.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+
+        if (game.gameMode == GameMode.ARCANE) {
+            ArcaneAnnouncementBanner(
+                event = latestArcaneEvent,
+                visible = showArcaneBanner && !showVictoryOverlay && timeoutNotice.isNullOrBlank(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 64.dp, start = 16.dp, end = 16.dp)
+            )
+        }
+
+        AnimatedVisibility(
+            visible = !timeoutNotice.isNullOrBlank() && !showVictoryOverlay,
+            enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.90f),
+            exit = fadeOut(tween(220)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 64.dp, start = 16.dp, end = 16.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = ui.bgCardDeep.copy(alpha = 0.96f),
+                border = BorderStroke(1.5.dp, Color(0xFFFF6E6E)),
+                shadowElevation = 10.dp,
+                modifier = Modifier
+                    .widthIn(max = 350.dp)
+                    .testTag("turn_timeout_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.TimerOff,
+                        contentDescription = null,
+                        tint = Color(0xFFFF6E6E),
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Text(
+                        text = timeoutNotice.orEmpty(),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color(0xFFFFEBEE),
+                        maxLines = 2
                     )
                 }
             }
@@ -554,6 +706,44 @@ fun GameScreen(
             onSelectBoardTheme = onSelectBoardTheme,
             onSelectPieceStyle = onSelectPieceStyle,
             onDismiss = { showAppearanceModal = false }
+        )
+    }
+
+    val powerToInspect = inspectedArcanePower
+    if (powerToInspect != null && game.gameMode == GameMode.ARCANE) {
+        val canUseNow = isMyTurn && displayedArcaneSlot == game.currentPlayer.slot
+        val disabledReason = if (canUseNow) {
+            ArcaneEngine.validatePowerPrecondition(game, powerToInspect)
+        } else null
+        val rivals = if (powerToInspect.targetingKind == ArcaneTargetingKind.SELECT_RIVAL_PLAYER) {
+            ArcaneEngine.getSelectableRivals(game, powerToInspect)
+        } else emptyList()
+
+        ArcanePowerDetailModal(
+            power = powerToInspect,
+            canUseNow = canUseNow,
+            disabledReason = disabledReason,
+            selectableRivals = rivals,
+            onConfirmUse = { chosenRivalSlot ->
+                inspectedArcanePower = null
+                when (powerToInspect.targetingKind) {
+                    ArcaneTargetingKind.INSTANT -> {
+                        onCastArcanePower(powerToInspect, ArcanePowerTarget.None)
+                    }
+                    ArcaneTargetingKind.SELECT_RIVAL_PLAYER -> {
+                        val target = if (chosenRivalSlot != null) {
+                            ArcanePowerTarget.RivalSlot(chosenRivalSlot)
+                        } else {
+                            ArcanePowerTarget.None
+                        }
+                        onCastArcanePower(powerToInspect, target)
+                    }
+                    else -> {
+                        arcaneTargeting = ArcaneTargetingUiState(power = powerToInspect)
+                    }
+                }
+            },
+            onDismiss = { inspectedArcanePower = null }
         )
     }
 

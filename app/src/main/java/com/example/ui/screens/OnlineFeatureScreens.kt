@@ -92,6 +92,7 @@ import com.example.game.AnimationSpeed
 import com.example.game.AppUiTheme
 import com.example.game.ColorAxis
 import com.example.game.CpuDifficulty
+import com.example.game.GameMode
 import com.example.game.PieceStyle
 import com.example.game.PlayerAvatar
 import com.example.game.StarCorner
@@ -108,6 +109,8 @@ import com.example.online.signOutFromGoogle
 import com.example.ui.components.ArtisanalPanel
 import com.example.ui.components.BoardVisualTheme
 import com.example.ui.components.FloatingStatusBanner
+import com.example.ui.components.GameModeBadgePill
+import com.example.ui.components.GameModeSelectorCard
 import com.example.ui.components.LobbyChatPreviewCard
 import com.example.ui.components.LobbyPlayersCard
 import com.example.ui.components.MarbleDot
@@ -119,6 +122,8 @@ import com.example.ui.components.RoomChatBottomSheet
 import com.example.ui.components.RoomVisibilityToggleCard
 import com.example.ui.components.ScreenTopHeader
 import com.example.ui.components.StarColorSelectorPanel
+import com.example.ui.components.TurnTimerBadgePill
+import com.example.ui.components.TurnTimerSelectorCard
 import com.example.ui.theme.DamasTheme
 import com.example.viewmodel.DamasUiState
 import com.example.viewmodel.HostRoomAlert
@@ -158,6 +163,7 @@ fun OnlineFeatureHost(
     onPlayRoomConnectedSound: () -> Unit,
     onPlayVictorySound: () -> Unit,
     onPlayMatchEndSound: () -> Unit,
+    onPlayArcaneEventSound: () -> Unit = {},
     onOpenProfile: () -> Unit,
     onOpenRules: () -> Unit,
     onBackHome: () -> Unit,
@@ -218,6 +224,7 @@ fun OnlineFeatureHost(
                 onPlayRoomConnectedSound = onPlayRoomConnectedSound,
                 onPlayVictorySound = onPlayVictorySound,
                 onPlayMatchEndSound = onPlayMatchEndSound,
+                onPlayArcaneEventSound = onPlayArcaneEventSound,
                 onOpenProfile = onOpenProfile,
                 viewModel = onlineViewModel,
                 onOpenRules = onOpenRules,
@@ -411,6 +418,7 @@ private fun OnlineAuthenticatedContent(
     onPlayRoomConnectedSound: () -> Unit,
     onPlayVictorySound: () -> Unit,
     onPlayMatchEndSound: () -> Unit,
+    onPlayArcaneEventSound: () -> Unit = {},
     onOpenProfile: () -> Unit,
     viewModel: OnlineRoomViewModel,
     onOpenRules: () -> Unit,
@@ -694,6 +702,10 @@ private fun OnlineAuthenticatedContent(
                 onOpenSettings = onOpenProfile,
                 onHopLanded = onPlayPieceHopSound,
                 onAnimationFinished = viewModel::onBoardAnimationFinished,
+                onCastArcanePower = viewModel::castArcanePower,
+                onPlayArcaneEventSound = onPlayArcaneEventSound,
+                turnRemainingSeconds = uiState.turnRemainingSeconds,
+                timeoutNotice = uiState.timeoutNotice,
                 showChatAction = true,
                 unreadChatCount = uiState.unreadChatCount,
                 onOpenChat = {
@@ -734,9 +746,21 @@ private fun OnlineAuthenticatedContent(
                     onPlayMenuSound()
                     viewModel.selectCreateVisibility(it)
                 },
+                onSelectCreateGameMode = {
+                    onPlayMenuSound()
+                    viewModel.selectCreateGameMode(it)
+                },
+                onSelectCreateTurnTimerSeconds = {
+                    onPlayMenuSound()
+                    viewModel.selectCreateTurnTimerSeconds(it)
+                },
                 onSelectPublicFilterPlayers = {
                     onPlayMenuSound()
                     viewModel.selectPublicFilterPlayers(it)
+                },
+                onSelectPublicFilterGameMode = {
+                    onPlayMenuSound()
+                    viewModel.selectPublicFilterGameMode(it)
                 },
                 onSelectWaitingVisibility = {
                     onPlayMenuSound()
@@ -890,7 +914,10 @@ private fun OnlineLobbyScreen(
     onOpenChat: () -> Unit,
     onSelectTab: (OnlineLobbyTab) -> Unit,
     onSelectCreateVisibility: (Boolean) -> Unit,
+    onSelectCreateGameMode: (GameMode) -> Unit,
+    onSelectCreateTurnTimerSeconds: (Int) -> Unit,
     onSelectPublicFilterPlayers: (Int?) -> Unit,
+    onSelectPublicFilterGameMode: (GameMode?) -> Unit,
     onSelectWaitingVisibility: (Boolean) -> Unit,
     onJoinPublicRoom: (OnlineRoom) -> Unit,
     onCreatePublicRoomShortcut: () -> Unit,
@@ -1051,6 +1078,19 @@ private fun OnlineLobbyScreen(
                                         )
                                     }
                                 }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                GameModeBadgePill(
+                                    gameMode = waitingRoom.parsedGameMode,
+                                    compact = false
+                                )
+                                TurnTimerBadgePill(
+                                    turnTimerSeconds = waitingRoom.turnTimer.toInt(),
+                                    compact = false
+                                )
                             }
                             Text(
                                 text = waitingRoom.roomCode,
@@ -1400,8 +1440,10 @@ private fun OnlineLobbyScreen(
                                 currentUserId = currentUserId,
                                 presenceNowMs = presenceNowMs,
                                 selectedFilterPlayers = state.publicFilterPlayers,
+                                selectedFilterGameMode = state.publicFilterGameMode,
                                 isBusy = state.isBusy,
                                 onSelectFilterPlayers = onSelectPublicFilterPlayers,
+                                onSelectFilterGameMode = onSelectPublicFilterGameMode,
                                 onJoinPublicRoom = onJoinPublicRoom,
                                 onCreatePublicRoomShortcut = onCreatePublicRoomShortcut
                             )
@@ -1409,6 +1451,16 @@ private fun OnlineLobbyScreen(
 
                         OnlineLobbyTab.CREATE -> {
                             val createConfig = state.createColorConfig
+
+                            GameModeSelectorCard(
+                                selectedMode = state.createGameMode,
+                                onSelectMode = { mode -> if (!state.isBusy) onSelectCreateGameMode(mode) }
+                            )
+
+                            TurnTimerSelectorCard(
+                                selectedSeconds = state.createTurnTimerSeconds,
+                                onSelectSeconds = { sec -> if (!state.isBusy) onSelectCreateTurnTimerSeconds(sec) }
+                            )
 
                             RoomVisibilityToggleCard(
                                 isPublic = state.createIsPublic,
@@ -1792,6 +1844,8 @@ private fun OnlineRoomListItem(
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
+                GameModeBadgePill(gameMode = room.parsedGameMode, compact = true)
+                TurnTimerBadgePill(turnTimerSeconds = room.turnTimer.toInt(), compact = true)
                 if (room.parsedStatus == OnlineRoomStatus.WAITING) {
                     Icon(
                         imageVector = if (room.isPublic) Icons.Rounded.Public else Icons.Rounded.Lock,
