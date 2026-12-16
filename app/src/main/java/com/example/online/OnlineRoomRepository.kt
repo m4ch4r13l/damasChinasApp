@@ -13,6 +13,7 @@ import com.example.game.CpuDifficulty
 import com.example.game.GameMode
 import com.example.game.GameMove
 import com.example.game.GameState
+import com.example.game.ReplayMoveEntry
 import com.example.game.StarCorner
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.util.Date
 import kotlin.random.Random
 
 class OnlineRoomRepository(
@@ -47,7 +49,17 @@ class OnlineRoomRepository(
         const val COLLECTION_ONLINE_ROOMS = "online_rooms"
         const val COLLECTION_MESSAGES = "messages"
         private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        private const val ROOM_LIST_LIMIT = 10L
+        private const val TTL_WAITING_MS = 2L * 60L * 60L * 1000L
+        private const val TTL_PLAYING_MS = 24L * 60L * 60L * 1000L
+        private const val TTL_FINISHED_MS = 7L * 24L * 60L * 60L * 1000L
+        private const val MAX_REPLAY_HISTORY_MOVES = 500
+        private const val BATCH_DELETE_CHUNK_SIZE = 450
     }
+
+    private fun expiresAtWaiting(): Timestamp = Timestamp(Date(System.currentTimeMillis() + TTL_WAITING_MS))
+    private fun expiresAtPlaying(): Timestamp = Timestamp(Date(System.currentTimeMillis() + TTL_PLAYING_MS))
+    private fun expiresAtFinished(): Timestamp = Timestamp(Date(System.currentTimeMillis() + TTL_FINISHED_MS))
 
     private fun requireUserId(): String {
         return auth.currentUser?.uid?.takeIf { it.isNotBlank() }
@@ -55,48 +67,42 @@ class OnlineRoomRepository(
     }
 
     /**
-     * Observes all online rooms where [userId] is a member (matches allow list rule 1:1).
-     */
-    fun observeMyRooms(userId: String): Flow<List<OnlineRoom>> = flow {
-        require(userId.isNotBlank()) { "userId must not be blank" }
-        emitAll(
-            db.collection(COLLECTION_ONLINE_ROOMS)
-                .whereArrayContains("memberUids", userId)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        OnlineRoom::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
-                }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val toLog = firestoreError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == userId) {
-                        handleFirestoreError(toLog, OperationType.LIST, COLLECTION_ONLINE_ROOMS)
-                    }
-                    throw error
-                }
-        )
-    }
-
-    /**
-     * One-shot fetch of all online rooms where [userId] is a member (used by background WorkManager checks).
+     * One-shot fetch of the latest 10 non-expired online rooms where [userId] is a member.
+     * Uses `whereArrayContains("memberUids", userId) + whereGreaterThan("expiresAt", now) + orderBy("createdAt", DESC) + limit(10)`.
+     * Falls back gracefully if a composite index is not yet created on the remote database,
+     * always filtering out any room whose `expiresAt` has already passed.
      */
     suspend fun fetchMyRoomsOnce(userId: String): Result<List<OnlineRoom>> {
         if (userId.isBlank()) return Result.success(emptyList())
         return try {
-            val snapshot = db.collection(COLLECTION_ONLINE_ROOMS)
-                .whereArrayContains("memberUids", userId)
-                .get()
-                .await()
+            val now = Timestamp.now()
+            val snapshot = try {
+                db.collection(COLLECTION_ONLINE_ROOMS)
+                    .whereArrayContains("memberUids", userId)
+                    .whereGreaterThan("expiresAt", now)
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .limit(ROOM_LIST_LIMIT)
+                    .get()
+                    .await()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.FAILED_PRECONDITION) {
+                    Log.w("OnlineRoomRepo", "Composite index pending for myRooms query; falling back safely.", e)
+                    db.collection(COLLECTION_ONLINE_ROOMS)
+                        .whereArrayContains("memberUids", userId)
+                        .limit(ROOM_LIST_LIMIT)
+                        .get()
+                        .await()
+                } else {
+                    throw e
+                }
+            }
             val rooms = snapshot.toObjects(
                 OnlineRoom::class.java,
                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-            ).sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+            ).filter { room ->
+                room.expiresAt == null || room.expiresAt > now
+            }.sortedByDescending { it.createdAt ?: it.updatedAt ?: Timestamp(0, 0) }
+                .take(ROOM_LIST_LIMIT.toInt())
             Result.success(rooms)
         } catch (e: CancellationException) {
             throw e
@@ -107,34 +113,112 @@ class OnlineRoomRepository(
     }
 
     /**
-     * Real-time stream of open public waiting rooms (matches allow list rule: isPublic == true && status == 'waiting').
+     * Silent Spark-plan client-side TTL cleanup: queries up to 10 expired rooms hosted by [userId]
+     * (`hostUid == userId` and `expiresAt <= Timestamp.now()`) and cascade-deletes each room's
+     * `/messages` subcollection and parent document via [cascadeDeleteRoomAndMessages].
      */
-    fun observePublicWaitingRooms(): Flow<List<OnlineRoom>> = flow {
-        val uid = requireUserId()
-        emitAll(
-            db.collection(COLLECTION_ONLINE_ROOMS)
-                .whereEqualTo("isPublic", true)
-                .whereEqualTo("status", OnlineRoomStatus.WAITING.wireValue)
-                .limit(40)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        OnlineRoom::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+    suspend fun cleanupExpiredHostedRooms(userId: String): Result<Int> {
+        val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() && it == userId }
+            ?: return Result.success(0)
+        return try {
+            val now = Timestamp.now()
+            val snapshot = try {
+                db.collection(COLLECTION_ONLINE_ROOMS)
+                    .whereEqualTo("hostUid", uid)
+                    .whereLessThanOrEqualTo("expiresAt", now)
+                    .limit(ROOM_LIST_LIMIT)
+                    .get()
+                    .await()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.FAILED_PRECONDITION) {
+                    Log.w("OnlineRoomRepo", "Composite index pending for expired cleanup; falling back safely.", e)
+                    db.collection(COLLECTION_ONLINE_ROOMS)
+                        .whereEqualTo("hostUid", uid)
+                        .limit(ROOM_LIST_LIMIT * 2)
+                        .get()
+                        .await()
+                } else {
+                    throw e
                 }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val toLog = firestoreError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == uid) {
-                        handleFirestoreError(toLog, OperationType.LIST, COLLECTION_ONLINE_ROOMS)
+            }
+
+            val expiredRoomCodes = snapshot.documents
+                .mapNotNull { doc ->
+                    val hostUid = doc.getString("hostUid")
+                    val expiresAt = doc.getTimestamp("expiresAt")
+                    val code = doc.getString("roomCode")?.ifBlank { doc.id } ?: doc.id
+                    if (hostUid == uid && expiresAt != null && expiresAt <= now && code.length == 6) {
+                        code
+                    } else {
+                        null
                     }
-                    throw error
                 }
-        )
+                .take(ROOM_LIST_LIMIT.toInt())
+
+            var deletedCount = 0
+            for (code in expiredRoomCodes) {
+                try {
+                    cascadeDeleteRoomAndMessages(code)
+                    deletedCount++
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("OnlineRoomRepo", "Silent expired cleanup skipped for room $code", e)
+                }
+            }
+            Result.success(deletedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("OnlineRoomRepo", "Silent expired hosted rooms cleanup failed", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * One-shot fetch of up to 10 open, non-expired public waiting rooms ordered by newest `createdAt`.
+     * Replaces continuous collection listeners to minimize Firestore reads.
+     */
+    suspend fun fetchPublicWaitingRooms(): Result<List<OnlineRoom>> {
+        return try {
+            requireUserId()
+            val now = Timestamp.now()
+            val snapshot = try {
+                db.collection(COLLECTION_ONLINE_ROOMS)
+                    .whereEqualTo("isPublic", true)
+                    .whereEqualTo("status", OnlineRoomStatus.WAITING.wireValue)
+                    .whereGreaterThan("expiresAt", now)
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .limit(ROOM_LIST_LIMIT)
+                    .get()
+                    .await()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.FAILED_PRECONDITION) {
+                    Log.w("OnlineRoomRepo", "Composite index pending for publicRooms query; falling back safely.", e)
+                    db.collection(COLLECTION_ONLINE_ROOMS)
+                        .whereEqualTo("isPublic", true)
+                        .whereEqualTo("status", OnlineRoomStatus.WAITING.wireValue)
+                        .limit(ROOM_LIST_LIMIT)
+                        .get()
+                        .await()
+                } else {
+                    throw e
+                }
+            }
+            val rooms = snapshot.toObjects(
+                OnlineRoom::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).filter { room ->
+                room.expiresAt == null || room.expiresAt > now
+            }.sortedByDescending { it.createdAt ?: it.updatedAt ?: Timestamp(0, 0) }
+                .take(ROOM_LIST_LIMIT.toInt())
+            Result.success(rooms)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, COLLECTION_ONLINE_ROOMS)
+            Result.failure(e)
+        }
     }
 
     /**
@@ -242,6 +326,7 @@ class OnlineRoomRepository(
                         )
                     )
                 )
+                put("expiresAt", expiresAtWaiting())
                 put("createdAt", FieldValue.serverTimestamp())
                 put("updatedAt", FieldValue.serverTimestamp())
             }
@@ -560,7 +645,7 @@ class OnlineRoomRepository(
                 return Result.success(Unit)
             }
             if (room.hostUid == uid) {
-                docRef.delete().await()
+                cascadeDeleteRoomAndMessages(code)
             } else if (uid in room.memberUids) {
                 val remainingUids = room.memberUids.filter { it != uid }
                 val remainingPlayers = room.parsedPlayers
@@ -626,9 +711,12 @@ class OnlineRoomRepository(
                 "players" to orderedClockwise.map { it.toFirestoreMap() },
                 "activeCorners" to finalCorners.map { it.id.toLong() },
                 "boardState" to encodedBoard,
+                "initialBoardState" to encodedBoard,
+                "moveHistory" to emptyList<Map<String, Any>>(),
                 "currentTurnIndex" to 0L,
                 "currentTurnUid" to orderedClockwise.first().uid,
                 "moveCount" to 0L,
+                "expiresAt" to expiresAtPlaying(),
                 "turnStartedAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -679,6 +767,9 @@ class OnlineRoomRepository(
                 "path" to move.path.take(30).map { "${it.q},${it.r}" }
             )
 
+            val moverIndex = room.currentTurnIndex.toInt().coerceIn(0, (records.size - 1).coerceAtLeast(0))
+            val replayEntryMap = ReplayMoveEntry.fromGameMove(moverIndex, move)?.toFirestoreMap()
+
             val updatePayload = mutableMapOf<String, Any>(
                 "boardState" to encodedBoard,
                 "currentTurnIndex" to nextTurnIdx.toLong(),
@@ -688,6 +779,9 @@ class OnlineRoomRepository(
                 "status" to if (nextState.winner != null) OnlineRoomStatus.FINISHED.wireValue else OnlineRoomStatus.PLAYING.wireValue,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (replayEntryMap != null && room.moveHistory.size < MAX_REPLAY_HISTORY_MOVES) {
+                updatePayload["moveHistory"] = room.moveHistory + replayEntryMap
+            }
             if (nextState.winner == null && nextTurnIdx.toLong() != room.currentTurnIndex) {
                 updatePayload["turnStartedAt"] = FieldValue.serverTimestamp()
             }
@@ -702,6 +796,7 @@ class OnlineRoomRepository(
                 updatePayload["winnerUid"] = room.currentTurnUid
                 updatePayload["winnerName"] = winner.name.take(30).ifBlank { "Ganador" }
                 updatePayload["endReason"] = "normal"
+                updatePayload["expiresAt"] = expiresAtFinished()
             }
 
             val docRef = db.collection(COLLECTION_ONLINE_ROOMS).document(code)
@@ -719,7 +814,18 @@ class OnlineRoomRepository(
                         liveMoveCount == room.moveCount &&
                         liveTurnUid == room.currentTurnUid
                     ) {
-                        transaction.update(docRef, updatePayload)
+                        val txPayload = updatePayload.toMutableMap()
+                        if (replayEntryMap != null) {
+                            val liveHistory = (liveSnap.get("moveHistory") as? List<*>)
+                                ?.mapNotNull { it as? Map<*, *> }
+                                .orEmpty()
+                            if (liveHistory.size < MAX_REPLAY_HISTORY_MOVES) {
+                                txPayload["moveHistory"] = liveHistory + replayEntryMap
+                            } else {
+                                txPayload.remove("moveHistory")
+                            }
+                        }
+                        transaction.update(docRef, txPayload)
                         didUpdate = true
                     }
                     null
@@ -788,6 +894,7 @@ class OnlineRoomRepository(
                 updatePayload["winnerUid"] = room.currentTurnUid
                 updatePayload["winnerName"] = winner.name.take(30).ifBlank { "Ganador" }
                 updatePayload["endReason"] = "normal"
+                updatePayload["expiresAt"] = expiresAtFinished()
             }
 
             val docRef = db.collection(COLLECTION_ONLINE_ROOMS).document(code)
@@ -1007,6 +1114,7 @@ class OnlineRoomRepository(
                         "endReason" to "resign",
                         "endedByUid" to uid,
                         "endedByName" to me.name.take(30).ifBlank { "Jugador" },
+                        "expiresAt" to expiresAtFinished(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                     surrenderResult.nextState.arcane?.let { arcane ->
@@ -1214,6 +1322,7 @@ class OnlineRoomRepository(
                         "endedByName" to timedOutName,
                         "timeoutCount" to (liveRoom.timeoutCount + 1L),
                         "lastTimeoutName" to timedOutName,
+                        "expiresAt" to expiresAtFinished(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                     if (nextBlitzMap != null) payload["blitzState"] = nextBlitzMap
@@ -1284,6 +1393,7 @@ class OnlineRoomRepository(
                 "endReason" to "terminated",
                 "endedByUid" to uid,
                 "endedByName" to hostName,
+                "expiresAt" to expiresAtFinished(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             db.collection(COLLECTION_ONLINE_ROOMS).document(code).update(payload).await()
@@ -1297,7 +1407,8 @@ class OnlineRoomRepository(
     }
 
     /**
-     * Allows the host to delete a waiting or finished room so closed rooms can be cleared from the list.
+     * Allows the host to delete a waiting or finished room together with all of its
+     * `/messages` documents in an atomic WriteBatch cascade so no orphan messages remain.
      */
     suspend fun deleteRoom(room: OnlineRoom): Result<Unit> {
         val code = room.roomCode
@@ -1308,13 +1419,36 @@ class OnlineRoomRepository(
             check(room.parsedStatus != OnlineRoomStatus.PLAYING) {
                 "Primero finaliza o ríndete en la partida antes de borrar la sala."
             }
-            db.collection(COLLECTION_ONLINE_ROOMS).document(code).delete().await()
+            cascadeDeleteRoomAndMessages(code)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
+        }
+    }
+
+    private suspend fun cascadeDeleteRoomAndMessages(roomCode: String) {
+        val roomRef = db.collection(COLLECTION_ONLINE_ROOMS).document(roomCode)
+        val messagesSnap = roomRef.collection(COLLECTION_MESSAGES).get().await()
+        val messageRefs = messagesSnap.documents.map { it.reference }
+
+        if (messageRefs.isEmpty()) {
+            val batch = db.batch()
+            batch.delete(roomRef)
+            batch.commit().await()
+            return
+        }
+
+        val chunks = messageRefs.chunked(BATCH_DELETE_CHUNK_SIZE)
+        chunks.forEachIndexed { index, chunk ->
+            val batch = db.batch()
+            chunk.forEach { msgRef -> batch.delete(msgRef) }
+            if (index == chunks.lastIndex) {
+                batch.delete(roomRef)
+            }
+            batch.commit().await()
         }
     }
 

@@ -64,7 +64,7 @@ class UserPreferencesStore(private val context: Context) {
                 soundEnabled = prefs[Keys.SOUND_ENABLED] ?: true,
                 soundVolume = (prefs[Keys.SOUND_VOLUME] ?: 0.80f).coerceIn(0f, 1f),
                 vibrationEnabled = prefs[Keys.VIBRATION_ENABLED] ?: true,
-                trophiesCount = (prefs[Keys.TROPHIES_COUNT] ?: 7).coerceAtLeast(0)
+                trophiesCount = (prefs[Keys.TROPHIES_COUNT] ?: 0).coerceAtLeast(0)
             )
         }
 
@@ -131,7 +131,7 @@ class UserPreferencesStore(private val context: Context) {
 
     suspend fun incrementTrophies() {
         context.damasDataStore.edit { mutable ->
-            val current = mutable[Keys.TROPHIES_COUNT] ?: 7
+            val current = mutable[Keys.TROPHIES_COUNT] ?: 0
             mutable[Keys.TROPHIES_COUNT] = current + 1
         }
     }

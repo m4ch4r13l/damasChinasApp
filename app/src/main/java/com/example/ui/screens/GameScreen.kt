@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.StopCircle
@@ -134,7 +135,8 @@ fun GameScreen(
     onOpenChat: () -> Unit = {},
     turnRemainingSeconds: Int? = null,
     timeoutNotice: String? = null,
-    blitzClocksBySlot: Map<Int, Int> = emptyMap()
+    blitzClocksBySlot: Map<Int, Int> = emptyMap(),
+    onOpenReplay: (() -> Unit)? = null
 ) {
     val game = state.gameState ?: return
     val ui = DamasTheme.palette
@@ -756,6 +758,33 @@ fun GameScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = ui.textSecondary
                             )
+                        }
+                        if (onOpenReplay != null) {
+                            OutlinedButton(
+                                onClick = onOpenReplay,
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(1.2.dp, ui.accent),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = ui.bgCardDeep,
+                                    contentColor = ui.textPrimary
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("victory_replay_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.History,
+                                    contentDescription = null,
+                                    tint = ui.accent,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Ver repetición",
+                                    color = ui.textPrimary
+                                )
+                            }
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),

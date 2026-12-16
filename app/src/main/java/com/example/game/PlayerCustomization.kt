@@ -125,7 +125,7 @@ data class UserPreferences(
     val soundEnabled: Boolean = true,
     val soundVolume: Float = 0.80f,
     val vibrationEnabled: Boolean = true,
-    val trophiesCount: Int = 7
+    val trophiesCount: Int = 0
 ) {
     val avatar: PlayerAvatar
         get() = PlayerAvatar.fromId(avatarId)

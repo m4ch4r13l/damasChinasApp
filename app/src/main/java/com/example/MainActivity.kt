@@ -42,6 +42,7 @@ import com.example.ui.screens.LocalSetupScreen
 import com.example.ui.screens.OnlineFeatureHost
 import com.example.ui.screens.ProfileCustomizationDialog
 import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.ReplayScreen
 import com.example.ui.screens.WifiLobbyScreen
 import com.example.ui.theme.DamasChinasTheme
 import com.example.ui.theme.toUiPalette
@@ -226,6 +227,10 @@ fun DamasChinasApp(
                         onPlayVictorySound = viewModel::playVictorySound,
                         onPlayMatchEndSound = viewModel::playMatchEndSound,
                         onPlayArcaneEventSound = { viewModel.playCrystalPopSound(2) },
+                        onLocalPlayerWonOnline = viewModel::recordOnlineVictory,
+                        onOpenReplay = { session ->
+                            viewModel.openReplaySession(session, returnTo = AppScreen.ONLINE_CLOUD)
+                        },
                         onOpenProfile = { viewModel.setShowProfileDialog(true) },
                         onOpenRules = { viewModel.setShowRules(true) },
                         onBackHome = viewModel::navigateHome
@@ -381,8 +386,36 @@ fun DamasChinasApp(
                     onOpenChat = {
                         viewModel.playMenuSound()
                         viewModel.setChatOpen(true)
-                    }
+                    },
+                    onOpenReplay = if (state.canOpenCurrentMatchReplay) {
+                        {
+                            viewModel.playMenuSound()
+                            viewModel.openCurrentMatchReplay()
+                        }
+                    } else null
                 )
+
+                AppScreen.REPLAY -> {
+                    val replaySession = state.activeReplay
+                    if (replaySession != null) {
+                        ReplayScreen(
+                            session = replaySession,
+                            boardTheme = state.boardTheme,
+                            pieceStyle = state.pieceStyle,
+                            animationsEnabled = state.animationsEnabled,
+                            animationSpeed = state.animationSpeed,
+                            onHopLanded = viewModel::playPieceHopSound,
+                            onBack = {
+                                viewModel.playMenuSound()
+                                viewModel.closeReplay()
+                            }
+                        )
+                    } else {
+                        LaunchedEffect(Unit) {
+                            viewModel.closeReplay()
+                        }
+                    }
+                }
             }
 
             FloatingStatusBanner(

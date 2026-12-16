@@ -21,9 +21,11 @@ import com.example.game.GameMode
 import com.example.game.GameMove
 import com.example.game.GameState
 import com.example.game.HexCoord
+import com.example.game.MatchReplaySession
 import com.example.game.PieceStyle
 import com.example.game.PlayerAvatar
 import com.example.game.PlayerInfo
+import com.example.game.ReplayMoveEntry
 import com.example.game.StarCorner
 import com.example.game.UserPreferences
 import com.example.network.BluetoothPeerDevice
@@ -64,7 +66,8 @@ enum class AppScreen {
     LOCAL_SETUP,
     WIFI_LOBBY,
     BLUETOOTH_LOBBY,
-    GAME
+    GAME,
+    REPLAY
 }
 
 enum class SessionMode {
@@ -101,7 +104,7 @@ data class DamasUiState(
     val soundEnabled: Boolean = true,
     val soundVolume: Float = 0.80f,
     val vibrationEnabled: Boolean = true,
-    val trophiesCount: Int = 7,
+    val trophiesCount: Int = 0,
     val showProfileDialog: Boolean = false,
     val showAppearanceModal: Boolean = false,
     val isCloudProfileSynced: Boolean = false,
@@ -166,7 +169,9 @@ data class DamasUiState(
     val timeoutNotice: String? = null,
     val roomChatMessages: List<RoomChatMessage> = emptyList(),
     val isChatOpen: Boolean = false,
-    val unreadChatCount: Int = 0
+    val unreadChatCount: Int = 0,
+    val canOpenCurrentMatchReplay: Boolean = false,
+    val activeReplay: MatchReplaySession? = null
 ) {
     val localPlayerCount: Int
         get() = localColorConfig.playerCount
@@ -204,6 +209,11 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
     private val undoHistory = ArrayDeque<GameState>()
     private var animationSeq = 0
     private var localChatSeq = 0
+    private var currentMatchId = 0L
+    private val rewardedVictoryKeys = mutableSetOf<String>()
+    private var localInitialBoardState: String = ""
+    private val localMoveHistory = mutableListOf<ReplayMoveEntry>()
+    private var replayReturnScreen: AppScreen = AppScreen.HOME
 
     private val _uiState = MutableStateFlow(
         DamasUiState(
@@ -367,7 +377,9 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
             animationsEnabled = s.animationsEnabled,
             animationSpeedName = s.animationSpeed.wireValue,
             soundEnabled = s.soundEnabled,
-            soundVolume = s.soundVolume.coerceIn(0f, 1f)
+            soundVolume = s.soundVolume.coerceIn(0f, 1f),
+            vibrationEnabled = s.vibrationEnabled,
+            trophiesCount = s.trophiesCount.coerceAtLeast(0)
         )
     }
 
@@ -376,6 +388,21 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         val snapshot = currentPreferencesSnapshot()
         viewModelScope.launch {
             repo.saveProfile(snapshot)
+        }
+    }
+
+    fun recordOnlineVictory(roomCode: String) {
+        if (roomCode.isBlank()) return
+        recordMatchVictory("online_${roomCode.trim().uppercase()}")
+    }
+
+    private fun recordMatchVictory(victoryKey: String) {
+        if (!rewardedVictoryKeys.add(victoryKey)) return
+        _uiState.update { it.copy(trophiesCount = (it.trophiesCount + 1).coerceAtLeast(1)) }
+        val snapshot = currentPreferencesSnapshot()
+        viewModelScope.launch {
+            prefsStore.incrementTrophies()
+            profileRepo?.incrementTrophies(snapshot)
         }
     }
 
@@ -515,6 +542,64 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(vibrationEnabled = enabled) }
         viewModelScope.launch {
             prefsStore.saveVibrationEnabled(enabled)
+            pushCloudProfileSnapshot()
+        }
+    }
+
+    fun openReplaySession(session: MatchReplaySession, returnTo: AppScreen = _uiState.value.screen) {
+        if (!session.canReplay) {
+            showBanner("Esta partida no tiene historial suficiente para repetición.", isError = true)
+            return
+        }
+        soundEngine.playMenuTap()
+        replayReturnScreen = returnTo
+        _uiState.update {
+            it.copy(
+                screen = AppScreen.REPLAY,
+                activeReplay = session,
+                banner = null
+            )
+        }
+    }
+
+    fun openCurrentMatchReplay() {
+        val ui = _uiState.value
+        val game = ui.gameState ?: return
+        if (localInitialBoardState.length != 121) {
+            showBanner("No hay historial de repetición disponible para esta partida.", isError = true)
+            return
+        }
+        val modeTitle = when (ui.sessionMode) {
+            SessionMode.LOCAL -> "Repetición · Mesa Local"
+            SessionMode.WIFI_HOST, SessionMode.WIFI_CLIENT -> "Repetición · Wi-Fi Local"
+            SessionMode.BT_HOST, SessionMode.BT_CLIENT -> "Repetición · Bluetooth"
+            SessionMode.ONLINE_CLOUD -> "Repetición · Online"
+        }
+        val subtitle = when {
+            game.winner != null -> "Ganó ${game.winner.name} · ${localMoveHistory.size} jugadas"
+            else -> "${localMoveHistory.size} jugadas registradas"
+        }
+        val session = MatchReplaySession(
+            title = modeTitle,
+            subtitle = subtitle,
+            players = game.players,
+            gameMode = game.gameMode,
+            initialBoardState = localInitialBoardState,
+            moves = localMoveHistory.toList(),
+            winnerName = game.winner?.name,
+            initialRotationDegrees = ui.boardRotationDegrees
+        )
+        openReplaySession(session, returnTo = AppScreen.GAME)
+    }
+
+    fun closeReplay() {
+        soundEngine.playMenuTap()
+        val target = replayReturnScreen
+        _uiState.update {
+            it.copy(
+                screen = if (target == AppScreen.GAME && it.gameState == null) AppScreen.HOME else target,
+                activeReplay = null
+            )
         }
     }
 
@@ -620,6 +705,8 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         teardownNetworkSessions()
         lastLobbyPlayerCount = 0
         undoHistory.clear()
+        localInitialBoardState = ""
+        localMoveHistory.clear()
         _uiState.update {
             it.copy(
                 screen = AppScreen.HOME,
@@ -636,6 +723,8 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                 roomChatMessages = emptyList(),
                 isChatOpen = false,
                 unreadChatCount = 0,
+                canOpenCurrentMatchReplay = false,
+                activeReplay = null,
                 lobbyPlayers = emptyList(),
                 lobbyActiveCorners = listOf(StarCorner.BOTTOM, StarCorner.TOP),
                 wifiServerRunning = false,
@@ -753,12 +842,15 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
 
         val effectiveTurnTimer = if (state.localGameMode == GameMode.BLITZ) 0 else state.localTurnTimerSeconds
         undoHistory.clear()
+        currentMatchId++
         val initialGame = ChineseCheckersEngine.createInitialState(
             players = players,
             gameMode = state.localGameMode,
             turnTimerSeconds = effectiveTurnTimer,
             blitzSeconds = state.localBlitzSeconds
         )
+        localInitialBoardState = ChineseCheckersEngine.encodeBoardState(initialGame.board)
+        localMoveHistory.clear()
         val autoRotation = players.first().corner.autoRotationDegrees()
         soundEngine.playRoomConnected()
         _uiState.update {
@@ -780,7 +872,8 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                 timeoutNotice = null,
                 roomChatMessages = emptyList(),
                 isChatOpen = false,
-                unreadChatCount = 0
+                unreadChatCount = 0,
+                canOpenCurrentMatchReplay = true
             )
         }
         restartLocalTurnTimer()
@@ -1337,7 +1430,12 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                 (uiNow.sessionMode != SessionMode.LOCAL && winner.slot == uiNow.localSlot) ||
                     (uiNow.sessionMode == SessionMode.LOCAL && !winner.isBot)
                 )
-            if (iWonByResign) soundEngine.playVictory() else soundEngine.playMatchEnd()
+            if (iWonByResign) {
+                recordMatchVictory("match_$currentMatchId")
+                soundEngine.playVictory()
+            } else {
+                soundEngine.playMatchEnd()
+            }
             showBanner("$quitterName se rindió.")
         } else {
             cancelLocalTurnTimer()
@@ -1517,7 +1615,12 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
             cancelBlitzClockTimer()
             _uiState.update { it.copy(turnRemainingSeconds = null) }
             val iWon = if (ui.sessionMode == SessionMode.LOCAL) !winner.isBot else winner.slot == ui.localSlot
-            if (iWon) soundEngine.playVictory() else soundEngine.playMatchEnd()
+            if (iWon) {
+                recordMatchVictory("match_$currentMatchId")
+                soundEngine.playVictory()
+            } else {
+                soundEngine.playMatchEnd()
+            }
         } else {
             soundEngine.playCrystalPop(2)
         }
@@ -1547,7 +1650,12 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         val winner = next.winner
         if (winner != null) {
             val iWon = winner.slot == ui.localSlot
-            if (iWon) soundEngine.playVictory() else soundEngine.playMatchEnd()
+            if (iWon) {
+                recordMatchVictory("match_$currentMatchId")
+                soundEngine.playVictory()
+            } else {
+                soundEngine.playMatchEnd()
+            }
         } else {
             soundEngine.playCrystalPop(2)
         }
@@ -1574,6 +1682,9 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         if (ui.sessionMode != SessionMode.LOCAL || undoHistory.isEmpty()) return
         botTurnJob?.cancel()
         val previous = undoHistory.removeLast()
+        while (localMoveHistory.size > previous.moveCount && localMoveHistory.isNotEmpty()) {
+            localMoveHistory.removeAt(localMoveHistory.lastIndex)
+        }
         _uiState.update {
             it.copy(
                 gameState = previous,
@@ -1620,6 +1731,17 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
             activeRemainingSecondsBeforeMove = activeRemainingBeforeMove
         ) ?: return
         val appliedPath = next.lastMove?.path ?: listOf(from, to)
+        val recordedMove = next.lastMove ?: GameMove(
+            from = from,
+            to = to,
+            path = appliedPath,
+            playerSlot = current.currentPlayer.slot
+        )
+        ReplayMoveEntry.fromGameMove(current.currentTurnIndex, recordedMove)?.let { entry ->
+            if (localMoveHistory.size < 500) {
+                localMoveHistory.add(entry)
+            }
+        }
 
         val wasOtherPlayerMove = current.currentPlayer.isBot ||
             (ui.sessionMode != SessionMode.LOCAL && current.currentPlayer.slot != ui.localSlot)
@@ -1694,6 +1816,9 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
             val isLocalVictory = when {
                 ui.sessionMode == SessionMode.LOCAL -> !winner.isBot
                 else -> winner.slot == ui.localSlot
+            }
+            if (isLocalVictory) {
+                recordMatchVictory("match_$currentMatchId")
             }
             viewModelScope.launch {
                 if (estimatedAnimMs > 0L) delay((estimatedAnimMs - 140L).coerceAtLeast(120L))
@@ -1919,6 +2044,7 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         if (players.size < 2) return
         networkMatchSeed = seed
+        currentMatchId++
         val localSlot = _uiState.value.localSlot
         val myPlayer = players.firstOrNull { it.slot == localSlot } ?: players.first()
         val autoRotation = myPlayer.corner.autoRotationDegrees()
@@ -1929,6 +2055,8 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
             blitzSeconds = blitzSeconds,
             random = kotlin.random.Random(seed)
         )
+        localInitialBoardState = ChineseCheckersEngine.encodeBoardState(initialGame.board)
+        localMoveHistory.clear()
 
         _uiState.update {
             it.copy(
@@ -1946,7 +2074,8 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                 timeoutNotice = null,
                 roomChatMessages = emptyList(),
                 isChatOpen = false,
-                unreadChatCount = 0
+                unreadChatCount = 0,
+                canOpenCurrentMatchReplay = true
             )
         }
         restartBlitzClockTimer()
@@ -2167,7 +2296,12 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                 (ui.sessionMode == SessionMode.LOCAL && !winner.isBot) ||
                     (ui.sessionMode != SessionMode.LOCAL && winner.slot == ui.localSlot)
                 )
-            if (iWon) soundEngine.playVictory() else soundEngine.playMatchEnd()
+            if (iWon) {
+                recordMatchVictory("match_$currentMatchId")
+                soundEngine.playVictory()
+            } else {
+                soundEngine.playMatchEnd()
+            }
             showTimeoutNotice("⏱️ ${res.timedOutPlayer.name} se quedó sin tiempo")
             return
         }

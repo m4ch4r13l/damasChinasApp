@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.Button
@@ -288,6 +289,8 @@ fun PublicRoomsBrowserSection(
     selectedFilterPlayers: Int?,
     selectedFilterGameMode: GameMode?,
     isBusy: Boolean,
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {},
     onSelectFilterPlayers: (Int?) -> Unit,
     onSelectFilterGameMode: (GameMode?) -> Unit,
     onJoinPublicRoom: (OnlineRoom) -> Unit,
@@ -327,10 +330,41 @@ fun PublicRoomsBrowserSection(
                     color = ui.textPrimary
                 )
                 Text(
-                    text = "Toca una mesa para unirte al instante o invita amigos con su código.",
+                    text = "Toca una mesa para unirte al instante o actualiza para ver nuevas salas.",
                     style = MaterialTheme.typography.bodySmall,
                     color = ui.textSecondary
                 )
+            }
+            androidx.compose.material3.IconButton(
+                onClick = onRefresh,
+                enabled = !isRefreshing,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("refresh_public_rooms_button")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(ui.bgCardDeep)
+                        .border(1.dp, ui.borderSubtle, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isRefreshing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = ui.accent
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Actualizar salas públicas",
+                            tint = ui.accent,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
             }
         }
 
@@ -461,10 +495,11 @@ fun PublicRoomsBrowserSection(
 
             is OnlineListUiState.Success -> {
                 val filteredRooms = publicRoomsState.rooms.filter { room ->
+                    val notExpired = !room.isExpired(presenceNowMs)
                     val hasRoomOrIsMine = room.openSeatCount > 0 || currentUserId in room.memberUids
                     val matchesCount = selectedFilterPlayers == null || room.maxPlayers.toInt() == selectedFilterPlayers
                     val matchesMode = selectedFilterGameMode == null || room.parsedGameMode == selectedFilterGameMode
-                    hasRoomOrIsMine && matchesCount && matchesMode
+                    notExpired && hasRoomOrIsMine && matchesCount && matchesMode
                 }
 
                 if (filteredRooms.isEmpty()) {

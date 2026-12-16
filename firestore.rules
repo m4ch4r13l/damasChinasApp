@@ -37,6 +37,19 @@ service cloud.firestore {
              m.path[0] is string && m.path[0].size() <= 10;
     }
 
+    function isValidMoveHistoryEntry(entry) {
+      return entry is map &&
+             entry.keys().hasAll(['p', 'from', 'to', 'path']) &&
+             entry.keys().hasOnly(['p', 'from', 'to', 'path']) &&
+             entry.p is int && entry.p >= 0 && entry.p < 6 &&
+             entry.from is int && entry.from >= 0 && entry.from <= 120 &&
+             entry.to is int && entry.to >= 0 && entry.to <= 120 &&
+             entry.path is list && entry.path.size() >= 2 && entry.path.size() <= 30 &&
+             entry.path[0] is int && entry.path[0] >= 0 && entry.path[0] <= 120 &&
+             entry.path[entry.path.size() - 1] is int &&
+             entry.path[entry.path.size() - 1] >= 0 && entry.path[entry.path.size() - 1] <= 120;
+    }
+
     function isValidPresenceEntry(entry) {
       return entry is map &&
              entry.size() == 2 &&
@@ -87,7 +100,7 @@ service cloud.firestore {
              data.keys().hasOnly([
                'roomCode', 'hostUid', 'status', 'isPublic', 'maxPlayers', 'memberUids',
                'players', 'cpuDifficulty', 'activeCorners', 'gameMode', 'turnTimer', 'blitzSeconds',
-               'boardState', 'currentTurnIndex', 'currentTurnUid', 'moveCount', 'presence', 'createdAt', 'updatedAt'
+               'boardState', 'currentTurnIndex', 'currentTurnUid', 'moveCount', 'presence', 'createdAt', 'updatedAt', 'expiresAt'
              ]) &&
              data.roomCode == roomCode &&
              data.hostUid == uid &&
@@ -114,6 +127,7 @@ service cloud.firestore {
              data.currentTurnUid == uid &&
              data.moveCount == 0 &&
              (!('presence' in data) || (data.presence is map && data.presence.keys().hasOnly([uid]) && isValidPresenceEntry(data.presence[uid]))) &&
+             (!('expiresAt' in data) || data.expiresAt is timestamp) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -223,9 +237,12 @@ service cloud.firestore {
              (next.currentTurnUid in prev.memberUids || isBotUid(next.currentTurnUid)) &&
              next.players[next.currentTurnIndex].uid == next.currentTurnUid &&
              next.moveCount == 0 &&
+             (!('initialBoardState' in next) || (next.initialBoardState is string && next.initialBoardState == next.boardState)) &&
+             (!('moveHistory' in next) || (next.moveHistory is list && next.moveHistory.size() == 0)) &&
+             (!('expiresAt' in next) || next.expiresAt is timestamp) &&
              (!('turnStartedAt' in next) || (next.turnStartedAt is timestamp && next.turnStartedAt <= request.time)) &&
              next.updatedAt is timestamp && next.updatedAt <= request.time &&
-              changed.hasOnly(['status', 'players', 'activeCorners', 'arcaneState', 'blitzState', 'boardState', 'currentTurnIndex', 'currentTurnUid', 'moveCount', 'turnStartedAt', 'updatedAt']);
+             changed.hasOnly(['status', 'players', 'activeCorners', 'arcaneState', 'blitzState', 'boardState', 'initialBoardState', 'moveHistory', 'currentTurnIndex', 'currentTurnUid', 'moveCount', 'turnStartedAt', 'updatedAt', 'expiresAt']);
     }
 
     function canSubmitMove(prev, next, uid, changed) {
@@ -247,6 +264,16 @@ service cloud.firestore {
              prev.players[next.currentTurnIndex].uid == next.currentTurnUid &&
              'lastMove' in next &&
              isValidLastMove(next.lastMove) &&
+             (
+               !('moveHistory' in changed) ||
+               (
+                 next.moveHistory is list &&
+                 next.moveHistory.size() <= 500 &&
+                 next.moveHistory.size() == (('moveHistory' in prev && prev.moveHistory is list) ? prev.moveHistory.size() + 1 : 1) &&
+                 isValidMoveHistoryEntry(next.moveHistory[next.moveHistory.size() - 1])
+               )
+             ) &&
+             (!('expiresAt' in changed) || (next.status == 'finished' && next.expiresAt is timestamp)) &&
              (!('turnStartedAt' in next) || (next.turnStartedAt is timestamp && next.turnStartedAt <= request.time)) &&
              next.updatedAt is timestamp && next.updatedAt <= request.time &&
              (
@@ -258,7 +285,7 @@ service cloud.firestore {
                  (!('endReason' in next) || next.endReason == 'normal')
                )
              ) &&
-             changed.hasOnly(['boardState', 'arcaneState', 'blitzState', 'currentTurnIndex', 'currentTurnUid', 'moveCount', 'lastMove', 'turnStartedAt', 'status', 'winnerUid', 'winnerName', 'endReason', 'updatedAt']);
+             changed.hasOnly(['boardState', 'arcaneState', 'blitzState', 'currentTurnIndex', 'currentTurnUid', 'moveCount', 'lastMove', 'moveHistory', 'turnStartedAt', 'status', 'winnerUid', 'winnerName', 'endReason', 'updatedAt', 'expiresAt']);
     }
 
     function canCastArcanePower(prev, next, uid, changed) {
@@ -271,6 +298,7 @@ service cloud.firestore {
              next.boardState is string &&
              next.boardState.size() == 121 &&
              next.boardState.matches('^[.0-5]{121}$') &&
+             (!('expiresAt' in changed) || (next.status == 'finished' && next.expiresAt is timestamp)) &&
              next.updatedAt is timestamp && next.updatedAt <= request.time &&
              (
                (next.status == 'playing' && !('winnerUid' in next) && !('winnerName' in next) && !('endReason' in next)) ||
@@ -281,7 +309,7 @@ service cloud.firestore {
                  (!('endReason' in next) || next.endReason == 'normal')
                )
              ) &&
-             changed.hasOnly(['boardState', 'arcaneState', 'status', 'winnerUid', 'winnerName', 'endReason', 'updatedAt']);
+             changed.hasOnly(['boardState', 'arcaneState', 'status', 'winnerUid', 'winnerName', 'endReason', 'updatedAt', 'expiresAt']);
     }
 
     function isValidSelfSurrenderList(prev, next, uid) {
@@ -387,8 +415,9 @@ service cloud.firestore {
              'lastTimeoutName' in next && next.lastTimeoutName is string &&
              next.lastTimeoutName.size() >= 1 && next.lastTimeoutName.size() <= 30 &&
              'blitzState' in next && isValidBlitzState(next.blitzState) &&
+             (!('expiresAt' in changed) || next.expiresAt is timestamp) &&
              next.updatedAt is timestamp && next.updatedAt <= request.time &&
-             changed.hasOnly(['status', 'players', 'timedOutUids', 'boardState', 'winnerUid', 'winnerName', 'endReason', 'endedByUid', 'endedByName', 'timeoutCount', 'lastTimeoutName', 'blitzState', 'updatedAt']);
+             changed.hasOnly(['status', 'players', 'timedOutUids', 'boardState', 'winnerUid', 'winnerName', 'endReason', 'endedByUid', 'endedByName', 'timeoutCount', 'lastTimeoutName', 'blitzState', 'updatedAt', 'expiresAt']);
     }
 
     function canBlitzTimeoutContinue(prev, next, uid, changed) {
@@ -424,6 +453,7 @@ service cloud.firestore {
       return 'endReason' in next &&
              'endedByUid' in next && next.endedByUid == uid &&
              'endedByName' in next && next.endedByName is string && next.endedByName.size() >= 1 && next.endedByName.size() <= 30 &&
+             (!('expiresAt' in changed) || next.expiresAt is timestamp) &&
              next.updatedAt is timestamp && next.updatedAt <= request.time &&
              (
                (
@@ -438,14 +468,14 @@ service cloud.firestore {
                  (!('surrenderedUids' in prev) || !(next.winnerUid in prev.surrenderedUids)) &&
                  (!('timedOutUids' in prev) || !(next.winnerUid in prev.timedOutUids)) &&
                  'winnerName' in next && next.winnerName is string && next.winnerName.size() >= 1 && next.winnerName.size() <= 30 &&
-                 changed.hasOnly(['status', 'players', 'surrenderedUids', 'boardState', 'arcaneState', 'blitzState', 'winnerUid', 'winnerName', 'endReason', 'endedByUid', 'endedByName', 'updatedAt'])
+                 changed.hasOnly(['status', 'players', 'surrenderedUids', 'boardState', 'arcaneState', 'blitzState', 'winnerUid', 'winnerName', 'endReason', 'endedByUid', 'endedByName', 'updatedAt', 'expiresAt'])
                ) ||
                (
                  next.endReason == 'terminated' &&
                  uid == prev.hostUid &&
                  !('winnerUid' in next) &&
                  !('winnerName' in next) &&
-                 changed.hasOnly(['status', 'endReason', 'endedByUid', 'endedByName', 'updatedAt'])
+                 changed.hasOnly(['status', 'endReason', 'endedByUid', 'endedByName', 'updatedAt', 'expiresAt'])
                )
              );
     }
@@ -463,6 +493,7 @@ service cloud.firestore {
              (!('gameMode' in prev) ? !('gameMode' in next) : next.gameMode == prev.gameMode) &&
              (!('turnTimer' in prev) ? !('turnTimer' in next) : next.turnTimer == prev.turnTimer) &&
              (!('blitzSeconds' in prev) ? !('blitzSeconds' in next) : next.blitzSeconds == prev.blitzSeconds) &&
+             (!('initialBoardState' in prev) || ('initialBoardState' in next && next.initialBoardState == prev.initialBoardState)) &&
              (!('arcaneState' in changed) || isValidArcaneState(next.arcaneState)) &&
              (!('blitzState' in changed) || isValidBlitzState(next.blitzState)) &&
              (
@@ -538,6 +569,7 @@ service cloud.firestore {
 
       allow list: if isSignedIn() && (
                      request.auth.uid in resource.data.memberUids ||
+                     request.auth.uid == resource.data.hostUid ||
                      (resource.data.isPublic == true && resource.data.status == 'waiting')
                    );
 
@@ -550,7 +582,11 @@ service cloud.firestore {
       allow delete: if isSignedIn() &&
                        isValidRoomCode(roomCode) &&
                        request.auth.uid == resource.data.hostUid &&
-                       (resource.data.status == 'waiting' || resource.data.status == 'finished');
+                       (
+                         resource.data.status == 'waiting' ||
+                         resource.data.status == 'finished' ||
+                         ('expiresAt' in resource.data && resource.data.expiresAt is timestamp && resource.data.expiresAt <= request.time)
+                       );
 
       match /messages/{messageId} {
         allow read: if isSignedIn() &&
@@ -562,7 +598,10 @@ service cloud.firestore {
                          request.auth.uid in get(/databases/$(database)/documents/online_rooms/$(roomCode)).data.memberUids &&
                          isValidChatMessage(roomCode);
 
-        allow update, delete: if false;
+        allow update: if false;
+        allow delete: if isSignedIn() &&
+                         isValidRoomCode(roomCode) &&
+                         get(/databases/$(database)/documents/online_rooms/$(roomCode)).data.hostUid == request.auth.uid;
       }
     }
 
@@ -573,11 +612,11 @@ service cloud.firestore {
              data.keys().hasOnly([
                'displayName', 'avatarId', 'uiTheme', 'boardTheme', 'pieceStyle', 'cpuDifficulty',
                'animationsEnabled', 'animationSpeed', 'soundEnabled', 'soundVolumePercent',
-               'updatedAt'
+               'vibrationEnabled', 'trophiesCount', 'updatedAt'
              ]) &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 18 &&
              data.avatarId in ['crown', 'star', 'flame', 'diamond', 'bolt', 'shield', 'moon', 'lotus', 'compass', 'paw'] &&
-             (!('uiTheme' in data) || data.uiTheme in ['classic_gold', 'royal_navy', 'forest_emerald', 'velvet_rose', 'obsidian_neon']) &&
+             (!('uiTheme' in data) || data.uiTheme in ['classic_gold', 'royal_navy', 'forest_emerald', 'velvet_rose', 'obsidian_neon', 'light_minimal']) &&
              data.boardTheme in [
                'IMPERIAL_WALNUT', 'OBSIDIAN_JADE', 'ROYAL_MARBLE',
                'IMPERIAL_JADE', 'LAPIS_LAZULI', 'TERRACOTTA', 'AMBER',
@@ -594,6 +633,8 @@ service cloud.firestore {
              (!('animationSpeed' in data) || data.animationSpeed in ['slow', 'normal', 'fast']) &&
              (!('soundEnabled' in data) || data.soundEnabled is bool) &&
              (!('soundVolumePercent' in data) || (data.soundVolumePercent is int && data.soundVolumePercent >= 0 && data.soundVolumePercent <= 100)) &&
+             (!('vibrationEnabled' in data) || data.vibrationEnabled is bool) &&
+             (!('trophiesCount' in data) || (data.trophiesCount is int && data.trophiesCount >= 0 && data.trophiesCount <= 1000000)) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 

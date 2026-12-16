@@ -9,7 +9,9 @@ import com.example.game.GameMode
 import com.example.game.GameMove
 import com.example.game.GameState
 import com.example.game.HexCoord
+import com.example.game.MatchReplaySession
 import com.example.game.PlayerInfo
+import com.example.game.ReplayMoveEntry
 import com.example.game.StarCorner
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
@@ -126,6 +128,8 @@ data class OnlineRoom(
     val cpuDifficulty: String = CpuDifficulty.MEDIUM.wireValue,
     val activeCorners: List<Long> = emptyList(),
     val boardState: String = "",
+    val initialBoardState: String = "",
+    val moveHistory: List<Map<String, Any?>> = emptyList(),
     val arcaneState: Map<String, Any?>? = null,
     val blitzState: Map<String, Any?>? = null,
     val currentTurnIndex: Long = 0L,
@@ -144,11 +148,17 @@ data class OnlineRoom(
     @ServerTimestamp val turnStartedAt: Timestamp? = null,
     val timeoutCount: Long = 0L,
     val lastTimeoutName: String? = null,
+    val expiresAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val parsedStatus: OnlineRoomStatus
         get() = OnlineRoomStatus.fromWire(status)
+
+    fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val exp = expiresAt ?: return false
+        return exp.toDate().time <= nowMs
+    }
 
     val parsedGameMode: GameMode
         get() = GameMode.fromWire(gameMode)
@@ -173,6 +183,34 @@ data class OnlineRoom(
 
     val parsedPlayers: List<OnlinePlayerRecord>
         get() = players.map { OnlinePlayerRecord.fromRawMap(it) }
+
+    val parsedMoveHistory: List<ReplayMoveEntry>
+        get() = moveHistory.mapNotNull { ReplayMoveEntry.fromRawMap(it) }
+
+    val hasReplayData: Boolean
+        get() = initialBoardState.length == 121 && parsedPlayers.size >= 2
+
+    fun toReplaySession(currentUserId: String? = null): MatchReplaySession? {
+        if (!hasReplayData) return null
+        val playerInfos = parsedPlayers.map { it.toPlayerInfo() }
+        val myPlayer = currentUserId?.let { uid -> parsedPlayers.firstOrNull { it.uid == uid } }
+        val rotation = myPlayer?.let { StarCorner.fromId(it.cornerId.toInt()).autoRotationDegrees() } ?: 0f
+        val subtitle = when {
+            !winnerName.isNullOrBlank() -> "Ganó $winnerName · ${parsedMoveHistory.size} jugadas"
+            isTerminated -> "Partida cerrada · ${parsedMoveHistory.size} jugadas"
+            else -> "${parsedMoveHistory.size} jugadas registradas"
+        }
+        return MatchReplaySession(
+            title = "Repetición · Sala $roomCode",
+            subtitle = subtitle,
+            players = playerInfos,
+            gameMode = parsedGameMode,
+            initialBoardState = initialBoardState,
+            moves = parsedMoveHistory,
+            winnerName = winnerName,
+            initialRotationDegrees = rotation
+        )
+    }
 
     val parsedActiveCorners: List<StarCorner>
         get() {

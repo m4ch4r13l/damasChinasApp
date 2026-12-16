@@ -102,6 +102,8 @@ data class OnlineFeatureUiState(
     val activeRoomCode: String? = null,
     val activeRoom: OnlineRoom? = null,
     val isBusy: Boolean = false,
+    val isRefreshingMyRooms: Boolean = false,
+    val isRefreshingPublicRooms: Boolean = false,
     val isSubmittingMove: Boolean = false,
     val selectedHole: HexCoord? = null,
     val validMoves: Map<HexCoord, List<HexCoord>> = emptyMap(),
@@ -173,54 +175,21 @@ class OnlineRoomViewModel(
     private var localTurnFallbackKey: String? = null
     private var localTurnStartedFallbackMs: Long = 0L
 
-    val myRoomsState: StateFlow<OnlineListUiState> = repository.observeMyRooms(currentUserId)
-        .map<List<OnlineRoom>, OnlineListUiState> { rooms ->
-            inspectRoomsForAlertsAndBots(rooms)
-            OnlineListUiState.Success(rooms)
-        }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing online rooms", rootError)
-            emit(
-                OnlineListUiState.Error(
-                    friendlyFirestoreErrorMessage(rootError, "No se pudieron cargar tus salas online.")
-                )
-            )
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.Eagerly,
-            initialValue = OnlineListUiState.Loading
-        )
+    private val _myRoomsState = MutableStateFlow<OnlineListUiState>(OnlineListUiState.Loading)
+    val myRoomsState: StateFlow<OnlineListUiState> = _myRoomsState.asStateFlow()
 
-    val publicRoomsState: StateFlow<OnlineListUiState> = repository.observePublicWaitingRooms()
-        .map<List<OnlineRoom>, OnlineListUiState> { rooms ->
-            OnlineListUiState.Success(rooms)
-        }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing public online rooms", rootError)
-            emit(
-                OnlineListUiState.Error(
-                    friendlyFirestoreErrorMessage(rootError, "No se pudieron cargar las salas públicas.")
-                )
-            )
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = OnlineListUiState.Loading
-        )
+    private val _publicRoomsState = MutableStateFlow<OnlineListUiState>(OnlineListUiState.Loading)
+    val publicRoomsState: StateFlow<OnlineListUiState> = _publicRoomsState.asStateFlow()
+
+    private var refreshMyRoomsJob: Job? = null
+    private var refreshPublicRoomsJob: Job? = null
+    private var expiredCleanupJob: Job? = null
 
     init {
+        refreshMyRooms(showLoadingIfEmpty = true)
+        refreshPublicRooms(showLoadingIfEmpty = true)
+        runSilentExpiredRoomsCleanup()
+
         viewModelScope.launch {
             activeRoomCodeFlow
                 .flatMapLatest { code ->
@@ -274,6 +243,72 @@ class OnlineRoomViewModel(
                 .collect { (code, messages) ->
                     handleChatSnapshot(code, messages)
                 }
+        }
+    }
+
+    fun refreshMyRooms(showLoadingIfEmpty: Boolean = false) {
+        if (refreshMyRoomsJob?.isActive == true) return
+        if (showLoadingIfEmpty && _myRoomsState.value !is OnlineListUiState.Success) {
+            _myRoomsState.value = OnlineListUiState.Loading
+        }
+        _uiState.update { it.copy(isRefreshingMyRooms = true) }
+        refreshMyRoomsJob = viewModelScope.launch {
+            val result = repository.fetchMyRoomsOnce(currentUserId)
+            _uiState.update { it.copy(isRefreshingMyRooms = false) }
+            result.fold(
+                onSuccess = { rooms ->
+                    inspectRoomsForAlertsAndBots(rooms)
+                    _myRoomsState.value = OnlineListUiState.Success(rooms)
+                },
+                onFailure = { error ->
+                    Log.w(TAG, "Error fetching my online rooms", error)
+                    _myRoomsState.value = OnlineListUiState.Error(
+                        friendlyFirestoreErrorMessage(error, "No se pudieron cargar tus salas online.")
+                    )
+                }
+            )
+        }
+    }
+
+    fun refreshPublicRooms(showLoadingIfEmpty: Boolean = false) {
+        if (refreshPublicRoomsJob?.isActive == true) return
+        if (showLoadingIfEmpty && _publicRoomsState.value !is OnlineListUiState.Success) {
+            _publicRoomsState.value = OnlineListUiState.Loading
+        }
+        _uiState.update { it.copy(isRefreshingPublicRooms = true) }
+        refreshPublicRoomsJob = viewModelScope.launch {
+            val result = repository.fetchPublicWaitingRooms()
+            _uiState.update { it.copy(isRefreshingPublicRooms = false) }
+            result.fold(
+                onSuccess = { rooms ->
+                    _publicRoomsState.value = OnlineListUiState.Success(rooms)
+                },
+                onFailure = { error ->
+                    Log.w(TAG, "Error fetching public online rooms", error)
+                    _publicRoomsState.value = OnlineListUiState.Error(
+                        friendlyFirestoreErrorMessage(error, "No se pudieron cargar las salas públicas.")
+                    )
+                }
+            )
+        }
+    }
+
+    /**
+     * Runs a silent background cleanup of expired rooms hosted by the signed-in user
+     * (Spark Plan TTL replacement). Refreshes lobby lists only if any rooms were removed.
+     */
+    fun runSilentExpiredRoomsCleanup() {
+        if (expiredCleanupJob?.isActive == true) return
+        expiredCleanupJob = viewModelScope.launch(Dispatchers.IO) {
+            val result = repository.cleanupExpiredHostedRooms(currentUserId)
+            val deletedCount = result.getOrDefault(0)
+            if (deletedCount > 0) {
+                Log.d(TAG, "Silently cleaned up $deletedCount expired hosted room(s).")
+                withContext(Dispatchers.Main) {
+                    refreshMyRooms(showLoadingIfEmpty = false)
+                    refreshPublicRooms(showLoadingIfEmpty = false)
+                }
+            }
         }
     }
 
@@ -525,6 +560,8 @@ class OnlineRoomViewModel(
                 )
             }
             showBanner("El anfitrión cerró la sala.")
+            refreshMyRooms()
+            refreshPublicRooms()
             return
         }
 
@@ -652,6 +689,9 @@ class OnlineRoomViewModel(
 
     fun selectLobbyTab(tab: OnlineLobbyTab) {
         _uiState.update { it.copy(lobbyTab = tab) }
+        if (tab == OnlineLobbyTab.PUBLIC_ROOMS) {
+            refreshPublicRooms()
+        }
     }
 
     fun selectCreateVisibility(isPublic: Boolean) {
@@ -955,6 +995,8 @@ class OnlineRoomViewModel(
                         )
                     }
                     syncPresenceHeartbeat()
+                    refreshMyRooms()
+                    if (isPublic) refreshPublicRooms()
                     val msg = if (isPublic) {
                         "Sala pública $code creada. Visible para todos y también accesible por código."
                     } else {
@@ -998,6 +1040,7 @@ class OnlineRoomViewModel(
                         )
                     }
                     syncPresenceHeartbeat()
+                    refreshMyRooms()
                     showBanner("Entraste a la sala $code")
                 },
                 onFailure = { error ->
@@ -1049,6 +1092,9 @@ class OnlineRoomViewModel(
         if (inForeground) {
             syncPresenceHeartbeat()
             maybeScheduleOnlineBotTurn(prevRoom)
+            if (prevCode.isNullOrBlank()) {
+                refreshMyRooms()
+            }
         } else {
             stopPresenceHeartbeat()
             if (!prevCode.isNullOrBlank() && (prevRoom == null || prevRoom.parsedStatus != OnlineRoomStatus.FINISHED)) {
@@ -1125,13 +1171,18 @@ class OnlineRoomViewModel(
                 withContext(NonCancellable) {
                     repository.leaveWaitingRoom(room)
                 }
+                refreshMyRooms()
+                refreshPublicRooms()
             }
         } else if (!code.isNullOrBlank() && (room == null || room.parsedStatus == OnlineRoomStatus.PLAYING)) {
             viewModelScope.launch {
                 withContext(NonCancellable) {
                     repository.updatePresence(code, active = false)
                 }
+                refreshMyRooms()
             }
+        } else {
+            refreshMyRooms()
         }
     }
 
@@ -1530,6 +1581,14 @@ class OnlineRoomViewModel(
                     if (_uiState.value.activeRoomCode == room.roomCode) {
                         leaveCurrentRoom()
                     }
+                    val currentList = (_myRoomsState.value as? OnlineListUiState.Success)?.rooms
+                    if (currentList != null) {
+                        _myRoomsState.value = OnlineListUiState.Success(
+                            currentList.filterNot { it.roomCode == room.roomCode }
+                        )
+                    }
+                    refreshMyRooms()
+                    refreshPublicRooms()
                     showBanner("Sala ${room.roomCode} eliminada.")
                 },
                 onFailure = { error ->

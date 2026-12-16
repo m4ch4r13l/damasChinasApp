@@ -2145,6 +2145,318 @@ test("Blitz rooms support selectable 10s/20s/30s blitzSeconds + initSec and keep
   );
 });
 
+test("UserProfile supports light_minimal, vibrationEnabled, and real trophiesCount (rejecting negative/oversized values)", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const validProfile = {
+    displayName: "Alice",
+    avatarId: "moon",
+    uiTheme: "light_minimal",
+    boardTheme: "ROYAL_MARBLE",
+    pieceStyle: "pearl",
+    cpuDifficulty: "medium",
+    animationsEnabled: true,
+    animationSpeed: "normal",
+    soundEnabled: true,
+    soundVolumePercent: 90,
+    vibrationEnabled: false,
+    trophiesCount: 0,
+    updatedAt: pastTime(1000),
+  };
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validProfile));
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set(
+      {
+        ...validProfile,
+        vibrationEnabled: true,
+        trophiesCount: 12,
+        updatedAt: pastTime(500),
+      },
+      { merge: true }
+    )
+  );
+
+  // Invalid trophiesCount (negative, oversized) or invalid vibrationEnabled fails
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      ...validProfile,
+      trophiesCount: -1,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      ...validProfile,
+      trophiesCount: 1000001,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      ...validProfile,
+      vibrationEnabled: "yes",
+    })
+  );
+});
+
+test("Rooms support expiresAt TTL, immutable initialBoardState, validated moveHistory replay log, limit(10) queries, and host-only cascade message delete", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const carolDb = testEnv.authenticatedContext(CAROL_UID).firestore();
+  const RPL = "RPL123";
+  const future2h = new Date(Date.now() + 2 * 60 * 60 * 1000);
+  const future24h = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  const future7d = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+  // 1. Create public waiting room with expiresAt (+2h)
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(RPL).set({
+      ...makeWaitingRoomPayload(ALICE_UID),
+      roomCode: RPL,
+      isPublic: true,
+      expiresAt: future2h,
+    })
+  );
+
+  // 2. Optimized public query with expiresAt > now, orderBy createdAt desc, limit(10) succeeds
+  await assertSucceeds(
+    bobDb
+      .collection("online_rooms")
+      .where("isPublic", "==", true)
+      .where("status", "==", "waiting")
+      .where("expiresAt", ">", new Date())
+      .orderBy("createdAt", "desc")
+      .limit(10)
+      .get()
+  );
+
+  // 3. Optimized my-rooms query with array-contains, orderBy createdAt desc, limit(10) succeeds
+  await assertSucceeds(
+    aliceDb
+      .collection("online_rooms")
+      .where("memberUids", "array-contains", ALICE_UID)
+      .orderBy("createdAt", "desc")
+      .limit(10)
+      .get()
+  );
+
+  // 4. Bob joins and both post chat messages
+  await assertSucceeds(
+    bobDb.collection("online_rooms").doc(RPL).update({
+      memberUids: [ALICE_UID, BOB_UID],
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 3, host: false },
+      ],
+      updatedAt: pastTime(1800),
+    })
+  );
+  const msgCol = (db) => db.collection("online_rooms").doc(RPL).collection("messages");
+  await assertSucceeds(
+    msgCol(aliceDb).doc("m_host").set({
+      roomCode: RPL,
+      senderUid: ALICE_UID,
+      senderName: "Alice",
+      senderCornerId: 0,
+      text: "Hola",
+      createdAt: pastTime(1700),
+    })
+  );
+  await assertSucceeds(
+    msgCol(bobDb).doc("m_guest").set({
+      roomCode: RPL,
+      senderUid: BOB_UID,
+      senderName: "Bob",
+      senderCornerId: 3,
+      text: "Listo",
+      createdAt: pastTime(1600),
+    })
+  );
+
+  // 5. Start match with initialBoardState, empty moveHistory, and expiresAt (+24h)
+  const initialBoard = makeBoardState("0", "3");
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(RPL).update({
+      status: "playing",
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 3, host: false },
+      ],
+      boardState: initialBoard,
+      initialBoardState: initialBoard,
+      moveHistory: [],
+      currentTurnIndex: 0,
+      currentTurnUid: ALICE_UID,
+      moveCount: 0,
+      expiresAt: future24h,
+      updatedAt: pastTime(1500),
+    })
+  );
+
+  // 6. Alice submits move 1 appending a valid moveHistory entry
+  const board1 = "." + "0".repeat(9) + "0" + ".".repeat(100) + "3".repeat(10);
+  const move1 = { p: 0, from: 0, to: 10, path: [0, 10] };
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(RPL).update({
+      boardState: board1,
+      moveHistory: [move1],
+      currentTurnIndex: 1,
+      currentTurnUid: BOB_UID,
+      moveCount: 1,
+      lastMove: { fromQ: 0, fromR: 0, toQ: 0, toR: -1, playerSlot: 0, path: ["0,0", "0,-1"] },
+      status: "playing",
+      updatedAt: pastTime(1200),
+    })
+  );
+
+  // 7. Mutating initialBoardState or appending malformed moveHistory entry fails
+  const board2 = "." + "0".repeat(9) + "0" + ".".repeat(99) + "3" + "3".repeat(9) + ".";
+  await assertFails(
+    bobDb.collection("online_rooms").doc(RPL).update({
+      boardState: board2,
+      initialBoardState: board1,
+      moveHistory: [move1, { p: 1, from: 120, to: 110, path: [120, 110] }],
+      currentTurnIndex: 0,
+      currentTurnUid: ALICE_UID,
+      moveCount: 2,
+      lastMove: { fromQ: 1, fromR: 0, toQ: 1, toR: -1, playerSlot: 1, path: ["1,0", "1,-1"] },
+      status: "playing",
+      updatedAt: pastTime(1000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("online_rooms").doc(RPL).update({
+      boardState: board2,
+      moveHistory: [move1, { p: 1, from: 120, to: 130, path: [120, 130] }],
+      currentTurnIndex: 0,
+      currentTurnUid: ALICE_UID,
+      moveCount: 2,
+      lastMove: { fromQ: 1, fromR: 0, toQ: 1, toR: -1, playerSlot: 1, path: ["1,0", "1,-1"] },
+      status: "playing",
+      updatedAt: pastTime(1000),
+    })
+  );
+
+  // 8. Bob submits winning move with moveHistory append and expiresAt (+7d)
+  const move2 = { p: 1, from: 120, to: 110, path: [120, 115, 110] };
+  await assertSucceeds(
+    bobDb.collection("online_rooms").doc(RPL).update({
+      boardState: board2,
+      moveHistory: [move1, move2],
+      currentTurnIndex: 1,
+      currentTurnUid: BOB_UID,
+      moveCount: 2,
+      lastMove: { fromQ: 1, fromR: 0, toQ: 1, toR: -1, playerSlot: 1, path: ["1,0", "1,-1"] },
+      status: "finished",
+      winnerUid: BOB_UID,
+      winnerName: "Bob",
+      endReason: "normal",
+      expiresAt: future7d,
+      updatedAt: pastTime(800),
+    })
+  );
+
+  // 9. Guest Bob and outsider Carol CANNOT delete room messages; Host Alice CAN cascade-delete messages + room in one WriteBatch
+  await assertFails(msgCol(bobDb).doc("m_guest").delete());
+  await assertFails(msgCol(carolDb).doc("m_host").delete());
+  await assertFails(msgCol(aliceDb).doc("m_host").update({ text: "Editado" }));
+
+  const batch = aliceDb.batch();
+  batch.delete(msgCol(aliceDb).doc("m_host"));
+  batch.delete(msgCol(aliceDb).doc("m_guest"));
+  batch.delete(aliceDb.collection("online_rooms").doc(RPL));
+  await assertSucceeds(batch.commit());
+});
+
+test("Spark-plan silent client cleanup: host queries hostUid+expiresAt<=now (limit 10), cascade-deletes expired playing rooms, and non-expired lists exclude expired rooms", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const EXP_PLAY = "EXP111";
+  const ACT_PLAY = "ACT222";
+  const expiredTs = pastTime(60_000);
+  const futureTs = new Date(Date.now() + 2 * 60 * 60 * 1000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminDb = ctx.firestore();
+    await adminDb.collection("online_rooms").doc(EXP_PLAY).set({
+      ...makeWaitingRoomPayload(ALICE_UID),
+      roomCode: EXP_PLAY,
+      status: "playing",
+      memberUids: [ALICE_UID, BOB_UID],
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 3, host: false },
+      ],
+      boardState: makeBoardState("0", "3"),
+      expiresAt: expiredTs,
+    });
+    await adminDb.collection("online_rooms").doc(EXP_PLAY).collection("messages").doc("msg1").set({
+      roomCode: EXP_PLAY,
+      senderUid: BOB_UID,
+      senderName: "Bob",
+      senderCornerId: 3,
+      text: "Partida abandonada",
+      createdAt: pastTime(120_000),
+    });
+    await adminDb.collection("online_rooms").doc(ACT_PLAY).set({
+      ...makeWaitingRoomPayload(ALICE_UID),
+      roomCode: ACT_PLAY,
+      status: "playing",
+      memberUids: [ALICE_UID, BOB_UID],
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 3, host: false },
+      ],
+      boardState: makeBoardState("0", "3"),
+      expiresAt: futureTs,
+    });
+  });
+
+  // 1. Host Alice queries her expired rooms (hostUid == ALICE_UID && expiresAt <= now, limit 10)
+  const expiredSnap = await assertSucceeds(
+    aliceDb
+      .collection("online_rooms")
+      .where("hostUid", "==", ALICE_UID)
+      .where("expiresAt", "<=", new Date())
+      .limit(10)
+      .get()
+  );
+  if (expiredSnap.size !== 1 || expiredSnap.docs[0].id !== EXP_PLAY) {
+    throw new Error(`Expected only ${EXP_PLAY}, got ${expiredSnap.docs.map((d) => d.id).join(",")}`);
+  }
+
+  // 2. Guest Bob CANNOT query Alice's hosted rooms by hostUid
+  await assertFails(
+    bobDb
+      .collection("online_rooms")
+      .where("hostUid", "==", ALICE_UID)
+      .where("expiresAt", "<=", new Date())
+      .limit(10)
+      .get()
+  );
+
+  // 3. My rooms query with expiresAt > now returns ONLY the non-expired room
+  const myActiveSnap = await assertSucceeds(
+    aliceDb
+      .collection("online_rooms")
+      .where("memberUids", "array-contains", ALICE_UID)
+      .where("expiresAt", ">", new Date())
+      .orderBy("createdAt", "desc")
+      .limit(10)
+      .get()
+  );
+  if (myActiveSnap.size !== 1 || myActiveSnap.docs[0].id !== ACT_PLAY) {
+    throw new Error(`Expected only ${ACT_PLAY}, got ${myActiveSnap.docs.map((d) => d.id).join(",")}`);
+  }
+
+  // 4. Host CANNOT delete an active non-expired playing room directly
+  await assertFails(aliceDb.collection("online_rooms").doc(ACT_PLAY).delete());
+
+  // 5. Host CAN cascade-delete an expired playing room + its messages in one WriteBatch
+  const batch = aliceDb.batch();
+  batch.delete(aliceDb.collection("online_rooms").doc(EXP_PLAY).collection("messages").doc("msg1"));
+  batch.delete(aliceDb.collection("online_rooms").doc(EXP_PLAY));
+  await assertSucceeds(batch.commit());
+});
+
 
 
 

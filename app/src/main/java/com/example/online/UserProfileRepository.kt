@@ -21,6 +21,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -45,6 +46,8 @@ data class UserCloudProfile(
     val animationSpeed: String = AnimationSpeed.NORMAL.wireValue,
     val soundEnabled: Boolean = true,
     val soundVolumePercent: Long = 80L,
+    val vibrationEnabled: Boolean = true,
+    val trophiesCount: Long = 0L,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun toUserPreferences(): UserPreferences = UserPreferences(
@@ -57,7 +60,9 @@ data class UserCloudProfile(
         animationsEnabled = animationsEnabled,
         animationSpeedName = AnimationSpeed.fromWire(animationSpeed).wireValue,
         soundEnabled = soundEnabled,
-        soundVolume = (soundVolumePercent.toFloat() / 100f).coerceIn(0f, 1f)
+        soundVolume = (soundVolumePercent.toFloat() / 100f).coerceIn(0f, 1f),
+        vibrationEnabled = vibrationEnabled,
+        trophiesCount = trophiesCount.toInt().coerceAtLeast(0)
     )
 }
 
@@ -108,26 +113,53 @@ class UserProfileRepository(
         )
     }
 
+    private fun buildProfileBaseMap(prefs: UserPreferences): MutableMap<String, Any> = mutableMapOf(
+        "displayName" to prefs.playerName.trim().take(18).ifBlank { "Jugador" },
+        "avatarId" to PlayerAvatar.fromId(prefs.avatarId).id,
+        "uiTheme" to AppUiTheme.fromWire(prefs.uiThemeName).wireValue,
+        "boardTheme" to BoardVisualTheme.fromName(prefs.boardThemeName).name,
+        "pieceStyle" to PieceStyle.fromWire(prefs.pieceStyleName).wireValue,
+        "cpuDifficulty" to CpuDifficulty.fromWire(prefs.cpuDifficultyName).wireValue,
+        "animationsEnabled" to prefs.animationsEnabled,
+        "animationSpeed" to AnimationSpeed.fromWire(prefs.animationSpeedName).wireValue,
+        "soundEnabled" to prefs.soundEnabled,
+        "soundVolumePercent" to (prefs.clampedVolume * 100f).roundToInt().coerceIn(0, 100),
+        "vibrationEnabled" to prefs.vibrationEnabled,
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+
     suspend fun saveProfile(prefs: UserPreferences): Result<Unit> {
         val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() }
             ?: return Result.success(Unit)
         val path = "$COLLECTION_USERS/$uid"
         return try {
             val checkedUid = requireSignedInUid()
-            val payload = mapOf(
-                "displayName" to prefs.playerName.trim().take(18).ifBlank { "Jugador" },
-                "avatarId" to PlayerAvatar.fromId(prefs.avatarId).id,
-                "uiTheme" to AppUiTheme.fromWire(prefs.uiThemeName).wireValue,
-                "boardTheme" to BoardVisualTheme.fromName(prefs.boardThemeName).name,
-                "pieceStyle" to PieceStyle.fromWire(prefs.pieceStyleName).wireValue,
-                "cpuDifficulty" to CpuDifficulty.fromWire(prefs.cpuDifficultyName).wireValue,
-                "animationsEnabled" to prefs.animationsEnabled,
-                "animationSpeed" to AnimationSpeed.fromWire(prefs.animationSpeedName).wireValue,
-                "soundEnabled" to prefs.soundEnabled,
-                "soundVolumePercent" to (prefs.clampedVolume * 100f).roundToInt().coerceIn(0, 100),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
+            val payload = buildProfileBaseMap(prefs).apply {
+                put("trophiesCount", prefs.trophiesCount.coerceAtLeast(0))
+            }
             db.collection(COLLECTION_USERS).document(checkedUid).set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun incrementTrophies(prefs: UserPreferences): Result<Unit> {
+        val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+            ?: return Result.success(Unit)
+        val path = "$COLLECTION_USERS/$uid"
+        return try {
+            val checkedUid = requireSignedInUid()
+            val payload = buildProfileBaseMap(prefs).apply {
+                put("trophiesCount", FieldValue.increment(1L))
+            }
+            db.collection(COLLECTION_USERS)
+                .document(checkedUid)
+                .set(payload, SetOptions.merge())
+                .await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

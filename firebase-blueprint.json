@@ -89,6 +89,14 @@
           "type": "string",
           "description": "Canonical 121-character star board notation (empty while waiting, or 121 chars of '.' and '0'..'5' matching sorted axial holes)."
         },
+        "initialBoardState": {
+          "type": "string",
+          "description": "Immutable 121-character star board snapshot captured when the match starts, used for zero-read move replay."
+        },
+        "moveHistory": {
+          "type": "array",
+          "description": "Compact chronological move log ([{p, from, to, path}]) using 0..120 hole indices for Chess.com-style step-by-step match replay."
+        },
         "currentTurnIndex": {
           "type": "integer",
           "description": "Index into the players array indicating whose turn it currently is."
@@ -143,6 +151,11 @@
           "type": "string",
           "format": "date-time",
           "description": "Server timestamp of the latest update (submitted via FieldValue.serverTimestamp())."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Expiration timestamp for Firestore TTL policy and open-room filtering (+2h waiting, +24h playing, +7d finished)."
         }
       },
       "required": [
@@ -176,7 +189,7 @@
         },
         "uiTheme": {
           "type": "string",
-          "enum": ["classic_gold", "royal_navy", "forest_emerald", "velvet_rose", "obsidian_neon"],
+          "enum": ["classic_gold", "royal_navy", "forest_emerald", "velvet_rose", "obsidian_neon", "light_minimal"],
           "description": "Saved app UI color palette theme."
         },
         "boardTheme": {
@@ -219,6 +232,14 @@
         "soundVolumePercent": {
           "type": "integer",
           "description": "Sound effects volume percentage (0 to 100)."
+        },
+        "vibrationEnabled": {
+          "type": "boolean",
+          "description": "Whether haptic vibration feedback is enabled."
+        },
+        "trophiesCount": {
+          "type": "integer",
+          "description": "Total match victories earned by the player across all game modes."
         },
         "updatedAt": {
           "type": "string",

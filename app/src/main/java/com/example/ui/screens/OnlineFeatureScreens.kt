@@ -34,11 +34,13 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.VpnKey
@@ -93,6 +95,7 @@ import com.example.game.AppUiTheme
 import com.example.game.ColorAxis
 import com.example.game.CpuDifficulty
 import com.example.game.GameMode
+import com.example.game.MatchReplaySession
 import com.example.game.PieceStyle
 import com.example.game.PlayerAvatar
 import com.example.game.StarCorner
@@ -165,6 +168,8 @@ fun OnlineFeatureHost(
     onPlayVictorySound: () -> Unit,
     onPlayMatchEndSound: () -> Unit,
     onPlayArcaneEventSound: () -> Unit = {},
+    onLocalPlayerWonOnline: (String) -> Unit = {},
+    onOpenReplay: (MatchReplaySession) -> Unit = {},
     onOpenProfile: () -> Unit,
     onOpenRules: () -> Unit,
     onBackHome: () -> Unit,
@@ -226,6 +231,8 @@ fun OnlineFeatureHost(
                 onPlayVictorySound = onPlayVictorySound,
                 onPlayMatchEndSound = onPlayMatchEndSound,
                 onPlayArcaneEventSound = onPlayArcaneEventSound,
+                onLocalPlayerWonOnline = onLocalPlayerWonOnline,
+                onOpenReplay = onOpenReplay,
                 onOpenProfile = onOpenProfile,
                 viewModel = onlineViewModel,
                 onOpenRules = onOpenRules,
@@ -416,6 +423,8 @@ private fun OnlineAuthenticatedContent(
     onPlayVictorySound: () -> Unit,
     onPlayMatchEndSound: () -> Unit,
     onPlayArcaneEventSound: () -> Unit = {},
+    onLocalPlayerWonOnline: (String) -> Unit = {},
+    onOpenReplay: (MatchReplaySession) -> Unit = {},
     onOpenProfile: () -> Unit,
     viewModel: OnlineRoomViewModel,
     onOpenRules: () -> Unit,
@@ -432,6 +441,7 @@ private fun OnlineAuthenticatedContent(
 
     LaunchedEffect(Unit) {
         OnlineTurnWorkScheduler.ensurePeriodicTurnSync(context)
+        viewModel.runSilentExpiredRoomsCleanup()
     }
 
     LaunchedEffect(pendingRoomCodeToOpen) {
@@ -614,6 +624,7 @@ private fun OnlineAuthenticatedContent(
                 lastEndedSoundRoomCode = code
                 if (activeRoom.winnerUid == viewModel.currentUserId) {
                     onPlayVictorySound()
+                    onLocalPlayerWonOnline(code)
                 } else {
                     onPlayMatchEndSound()
                 }
@@ -713,6 +724,12 @@ private fun OnlineAuthenticatedContent(
                 onOpenChat = {
                     onPlayMenuSound()
                     viewModel.setChatOpen(true)
+                },
+                onOpenReplay = activeRoom.toReplaySession(viewModel.currentUserId)?.let { session ->
+                    {
+                        onPlayMenuSound()
+                        onOpenReplay(session)
+                    }
                 }
             )
         } else {
@@ -846,6 +863,18 @@ private fun OnlineAuthenticatedContent(
                     onPlayMenuSound()
                     viewModel.openExistingRoom(it)
                 },
+                onOpenReplay = { session ->
+                    onPlayMenuSound()
+                    onOpenReplay(session)
+                },
+                onRefreshMyRooms = {
+                    onPlayMenuSound()
+                    viewModel.refreshMyRooms()
+                },
+                onRefreshPublicRooms = {
+                    onPlayMenuSound()
+                    viewModel.refreshPublicRooms()
+                },
                 onDeleteRoom = {
                     onPlayMenuSound()
                     viewModel.deleteRoomFromList(it)
@@ -945,6 +974,9 @@ private fun OnlineLobbyScreen(
     onCreateRoom: () -> Unit,
     onJoinRoom: () -> Unit,
     onOpenExistingRoom: (String) -> Unit,
+    onOpenReplay: (MatchReplaySession) -> Unit,
+    onRefreshMyRooms: () -> Unit,
+    onRefreshPublicRooms: () -> Unit,
     onDeleteRoom: (OnlineRoom) -> Unit,
     onStartMatch: () -> Unit,
     onLeaveWaitingRoom: () -> Unit,
@@ -1432,7 +1464,7 @@ private fun OnlineLobbyScreen(
             } else {
                 val openPublicCount = (publicRoomsState as? OnlineListUiState.Success)
                     ?.rooms
-                    ?.count { it.openSeatCount > 0 || currentUserId in it.memberUids }
+                    ?.count { !it.isExpired(presenceNowMs) && (it.openSeatCount > 0 || currentUserId in it.memberUids) }
                     ?: 0
                 Column(
                     modifier = Modifier
@@ -1456,6 +1488,8 @@ private fun OnlineLobbyScreen(
                                 selectedFilterPlayers = state.publicFilterPlayers,
                                 selectedFilterGameMode = state.publicFilterGameMode,
                                 isBusy = state.isBusy,
+                                isRefreshing = state.isRefreshingPublicRooms,
+                                onRefresh = onRefreshPublicRooms,
                                 onSelectFilterPlayers = onSelectPublicFilterPlayers,
                                 onSelectFilterGameMode = onSelectPublicFilterGameMode,
                                 onJoinPublicRoom = onJoinPublicRoom,
@@ -1725,7 +1759,10 @@ private fun OnlineLobbyScreen(
                         roomsState = myRoomsState,
                         currentUserId = currentUserId,
                         presenceNowMs = presenceNowMs,
+                        isRefreshing = state.isRefreshingMyRooms,
+                        onRefresh = onRefreshMyRooms,
                         onOpenRoom = onOpenExistingRoom,
+                        onOpenReplay = onOpenReplay,
                         onDeleteRoom = onDeleteRoom
                     )
                 }
@@ -1739,26 +1776,66 @@ private fun MyOnlineRoomsCard(
     roomsState: OnlineListUiState,
     currentUserId: String,
     presenceNowMs: Long,
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
     onOpenRoom: (String) -> Unit,
+    onOpenReplay: (MatchReplaySession) -> Unit,
     onDeleteRoom: (OnlineRoom) -> Unit
 ) {
     val ui = DamasTheme.palette
     ArtisanalPanel(contentPadding = 16.dp) {
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Icon(
-                imageVector = Icons.Rounded.AccountCircle,
-                contentDescription = null,
-                tint = ui.accent,
-                modifier = Modifier.size(20.dp)
-            )
-            Text(
-                text = "Tus partidas online",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = ui.textPrimary
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AccountCircle,
+                    contentDescription = null,
+                    tint = ui.accent,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = "Tus partidas online",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = ui.textPrimary
+                )
+            }
+            IconButton(
+                onClick = onRefresh,
+                enabled = !isRefreshing,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("refresh_my_rooms_button")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(ui.bgCardDeep)
+                        .border(1.dp, ui.borderSubtle, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isRefreshing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = ui.accent
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Actualizar tus partidas online",
+                            tint = ui.textPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -1789,7 +1866,9 @@ private fun MyOnlineRoomsCard(
                 )
             }
             is OnlineListUiState.Success -> {
-                val activeOrRecent = roomsState.rooms.take(8)
+                val activeOrRecent = roomsState.rooms
+                    .filterNot { it.isExpired(presenceNowMs) }
+                    .take(10)
                 if (activeOrRecent.isEmpty()) {
                     Text(
                         text = "Sin partidas activas. Crea una sala o entra con un código.",
@@ -1806,7 +1885,18 @@ private fun MyOnlineRoomsCard(
                                 room = room,
                                 currentUserId = currentUserId,
                                 presenceNowMs = presenceNowMs,
-                                onClick = { onOpenRoom(room.roomCode) },
+                                onClick = {
+                                    if (room.parsedStatus == OnlineRoomStatus.FINISHED && room.hasReplayData) {
+                                        val replaySession = room.toReplaySession(currentUserId)
+                                        if (replaySession != null) {
+                                            onOpenReplay(replaySession)
+                                        } else {
+                                            onOpenRoom(room.roomCode)
+                                        }
+                                    } else {
+                                        onOpenRoom(room.roomCode)
+                                    }
+                                },
                                 onDelete = if (room.hostUid == currentUserId && room.parsedStatus != OnlineRoomStatus.PLAYING) {
                                     { onDeleteRoom(room) }
                                 } else null
@@ -1912,21 +2002,47 @@ private fun OnlineRoomListItem(
                 }
             }
         }
+        val canReplay = room.parsedStatus == OnlineRoomStatus.FINISHED && room.hasReplayData
         Spacer(modifier = Modifier.width(6.dp))
         Surface(
             shape = RoundedCornerShape(10.dp),
-            color = if (highlightTurn) ui.statusSuccess else ui.bgCardDeep,
+            color = when {
+                highlightTurn -> ui.statusSuccess
+                canReplay -> ui.accent
+                else -> ui.bgCardDeep
+            },
             border = BorderStroke(
                 1.dp,
-                if (highlightTurn) ui.statusSuccess else ui.borderSubtle
+                when {
+                    highlightTurn -> ui.statusSuccess
+                    canReplay -> ui.accent
+                    else -> ui.borderSubtle
+                }
             )
         ) {
-            Text(
-                text = statusBadge,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = if (highlightTurn) Color(0xFF041C11) else ui.textSecondary,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-            )
+            ) {
+                if (canReplay) {
+                    Icon(
+                        imageVector = Icons.Rounded.History,
+                        contentDescription = null,
+                        tint = ui.onAccent,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+                Text(
+                    text = if (canReplay) "Repetición" else statusBadge,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = when {
+                        highlightTurn -> Color(0xFF041C11)
+                        canReplay -> ui.onAccent
+                        else -> ui.textSecondary
+                    }
+                )
+            }
         }
         if (onDelete != null) {
             IconButton(
