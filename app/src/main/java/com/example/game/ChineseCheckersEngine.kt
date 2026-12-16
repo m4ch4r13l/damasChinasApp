@@ -59,6 +59,7 @@ object ChineseCheckersEngine {
         players: List<PlayerInfo>,
         gameMode: GameMode = GameMode.CLASSIC,
         turnTimerSeconds: Int = 0,
+        blitzSeconds: Int = BlitzMatchState.INITIAL_CLOCK_SECONDS,
         random: kotlin.random.Random = kotlin.random.Random.Default
     ): GameState {
         require(players.size in 2..6) { "Se requieren entre 2 y 6 jugadores." }
@@ -79,7 +80,7 @@ object ChineseCheckersEngine {
             null
         }
         val blitz = if (gameMode == GameMode.BLITZ) {
-            BlitzMatchState.createInitial(players)
+            BlitzMatchState.createInitial(players, initialSeconds = blitzSeconds)
         } else {
             null
         }

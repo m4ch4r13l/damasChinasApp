@@ -53,8 +53,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.game.ColorAxis
+import com.example.game.GameMode
 import com.example.game.StarCorner
 import com.example.ui.components.ArtisanalPanel
+import com.example.ui.components.BlitzClockDurationSelectorCard
+import com.example.ui.components.GameModeBadgePill
+import com.example.ui.components.GameModeSelectorCard
 import com.example.ui.components.LobbyPlayersCard
 import com.example.ui.components.ScreenTopHeader
 import com.example.ui.components.SegmentedModeToggle
@@ -75,6 +79,8 @@ fun WifiLobbyScreen(
     onSelectLobbyAxis: (ColorAxis) -> Unit,
     onSelectLobbyTriangleFor3: (Boolean) -> Unit,
     onSelectLobbyCorner: (StarCorner) -> Unit,
+    onSelectGameMode: (GameMode) -> Unit,
+    onSelectBlitzSeconds: (Int) -> Unit,
     onStartMatch: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -119,6 +125,18 @@ fun WifiLobbyScreen(
                 )
 
                 if (state.wifiTabIsHost) {
+                    GameModeSelectorCard(
+                        selectedMode = state.lobbyGameMode,
+                        onSelectMode = onSelectGameMode
+                    )
+
+                    if (state.lobbyGameMode == GameMode.BLITZ) {
+                        BlitzClockDurationSelectorCard(
+                            selectedSeconds = state.lobbyBlitzSeconds,
+                            onSelectSeconds = onSelectBlitzSeconds
+                        )
+                    }
+
                     ArtisanalPanel(highlighted = state.wifiServerRunning, contentPadding = 18.dp) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -275,6 +293,7 @@ fun WifiLobbyScreen(
                         )
                         ArtisanalPanel(contentPadding = 14.dp) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
@@ -286,7 +305,13 @@ fun WifiLobbyScreen(
                                 Text(
                                     text = "Conectado. Esperando al anfitrión...",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                GameModeBadgePill(
+                                    gameMode = state.lobbyGameMode,
+                                    compact = true,
+                                    blitzSeconds = if (state.lobbyGameMode == GameMode.BLITZ) state.lobbyBlitzSeconds else null
                                 )
                             }
                         }

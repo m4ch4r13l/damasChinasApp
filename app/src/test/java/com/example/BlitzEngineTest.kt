@@ -251,4 +251,48 @@ class BlitzEngineTest {
         )
         assertNotNull(applied)
     }
+
+    @Test
+    fun createInitialState_blitzSupports10s20s30sAndUrgentThresholds() {
+        val state10 = ChineseCheckersEngine.createInitialState(
+            players = twoPlayers(),
+            gameMode = GameMode.BLITZ,
+            blitzSeconds = 10
+        )
+        assertEquals(10, state10.blitz!!.initialClockSeconds)
+        assertEquals(10, state10.blitz!!.remainingFor(0))
+        assertEquals(5, state10.blitz!!.urgentThresholdSeconds)
+
+        val state20 = ChineseCheckersEngine.createInitialState(
+            players = twoPlayers(),
+            gameMode = GameMode.BLITZ,
+            blitzSeconds = 20
+        )
+        assertEquals(20, state20.blitz!!.initialClockSeconds)
+        assertEquals(7, state20.blitz!!.urgentThresholdSeconds)
+
+        val state30 = ChineseCheckersEngine.createInitialState(
+            players = twoPlayers(),
+            gameMode = GameMode.BLITZ,
+            blitzSeconds = 30
+        )
+        assertEquals(30, state30.blitz!!.initialClockSeconds)
+        assertEquals(30, state30.blitz!!.remainingFor(1))
+        assertEquals(8, state30.blitz!!.urgentThresholdSeconds)
+
+        // Unsupported duration falls back safely to 20s
+        val fallback = ChineseCheckersEngine.createInitialState(
+            players = twoPlayers(),
+            gameMode = GameMode.BLITZ,
+            blitzSeconds = 45
+        )
+        assertEquals(20, fallback.blitz!!.initialClockSeconds)
+        assertEquals(20, fallback.blitz!!.remainingFor(0))
+
+        // Firestore round-trip preserves initSec
+        val serialized = state30.blitz!!.toFirestoreMap()
+        val restored = BlitzMatchState.fromFirestoreMap(serialized)
+        assertNotNull(restored)
+        assertEquals(30, restored!!.initialClockSeconds)
+    }
 }

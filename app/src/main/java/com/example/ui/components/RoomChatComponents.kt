@@ -33,6 +33,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.BottomSheetDefaults
@@ -78,6 +79,29 @@ private val QUICK_CHAT_PHRASES = listOf(
     "Un segundo",
     "¡Buena partida!"
 )
+
+private enum class ChatEventKind {
+    NORMAL,
+    ARCANE_CAST,
+    ARCANE_PICKUP,
+    ARCANE_SHIELD,
+    BLITZ_TIMEOUT,
+    SURRENDER
+}
+
+private fun classifyChatEvent(text: String): ChatEventKind = when {
+    text.startsWith("✨ ") -> ChatEventKind.ARCANE_CAST
+    text.startsWith("🔮 ") -> ChatEventKind.ARCANE_PICKUP
+    text.startsWith("🛡️ ") -> ChatEventKind.ARCANE_SHIELD
+    text.startsWith("⏱️ ") -> ChatEventKind.BLITZ_TIMEOUT
+    text.startsWith("🏳️ ") -> ChatEventKind.SURRENDER
+    else -> ChatEventKind.NORMAL
+}
+
+private fun isArcaneHistoryEvent(kind: ChatEventKind): Boolean =
+    kind == ChatEventKind.ARCANE_CAST ||
+        kind == ChatEventKind.ARCANE_PICKUP ||
+        kind == ChatEventKind.ARCANE_SHIELD
 
 @Composable
 fun LobbyChatPreviewCard(
@@ -151,8 +175,16 @@ fun LobbyChatPreviewCard(
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 recent.forEach { msg ->
-                    val isSystemNotice = msg.text.startsWith("🏳️ ")
+                    val eventKind = classifyChatEvent(msg.text)
+                    val isSystemNotice = eventKind != ChatEventKind.NORMAL
                     val accent = msg.senderCorner.marblePalette().primary
+                    val noticeColor = when (eventKind) {
+                        ChatEventKind.ARCANE_CAST -> ArcaneGlowViolet
+                        ChatEventKind.ARCANE_PICKUP, ChatEventKind.ARCANE_SHIELD -> ArcaneGlowCyan
+                        ChatEventKind.BLITZ_TIMEOUT -> BlitzGlowAmber
+                        ChatEventKind.SURRENDER -> ui.statusError
+                        ChatEventKind.NORMAL -> MaterialTheme.colorScheme.onSurface
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -169,7 +201,7 @@ fun LobbyChatPreviewCard(
                         Text(
                             text = msg.text,
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (isSystemNotice) ui.statusError else MaterialTheme.colorScheme.onSurface,
+                            color = noticeColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
@@ -190,18 +222,32 @@ fun RoomChatBottomSheet(
     isSending: Boolean,
     onlineCount: Int,
     onSendMessage: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isArcaneMode: Boolean = false,
+    readOnlyHistory: Boolean = false
 ) {
     val ui = DamasTheme.palette
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val listState = rememberLazyListState()
     var draftText by rememberSaveable(roomCode) { mutableStateOf("") }
+    var filterPowersOnly by rememberSaveable(roomCode) { mutableStateOf(false) }
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     val isImeVisible = WindowInsets.isImeVisible
 
-    LaunchedEffect(messages.size, isImeVisible) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+    val displayedMessages = remember(messages, filterPowersOnly, readOnlyHistory) {
+        if (readOnlyHistory || filterPowersOnly) {
+            messages.filter { isArcaneHistoryEvent(classifyChatEvent(it.text)) }
+        } else {
+            messages
+        }
+    }
+    val arcaneEventCount = remember(messages) {
+        messages.count { isArcaneHistoryEvent(classifyChatEvent(it.text)) }
+    }
+
+    LaunchedEffect(displayedMessages.size, isImeVisible) {
+        if (displayedMessages.isNotEmpty()) {
+            listState.animateScrollToItem(displayedMessages.lastIndex)
         }
     }
 
@@ -229,14 +275,18 @@ fun RoomChatBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.ChatBubbleOutline,
+                    imageVector = if (readOnlyHistory) Icons.Rounded.AutoAwesome else Icons.Rounded.ChatBubbleOutline,
                     contentDescription = null,
-                    tint = ui.accentBright,
+                    tint = if (readOnlyHistory) ArcaneGlowViolet else ui.accentBright,
                     modifier = Modifier.size(22.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Chat · Sala $roomCode",
+                        text = when {
+                            readOnlyHistory -> "Historial Arcano"
+                            isArcaneMode -> "Chat e Historial · $roomCode"
+                            else -> "Chat · Sala $roomCode"
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -248,12 +298,16 @@ fun RoomChatBottomSheet(
                             modifier = Modifier
                                 .size(7.dp)
                                 .clip(CircleShape)
-                                .background(ui.statusSuccess)
+                                .background(if (readOnlyHistory) ArcaneGlowViolet else ui.statusSuccess)
                         )
                         Text(
-                            text = "$onlineCount en línea ahora",
+                            text = when {
+                                readOnlyHistory -> "$arcaneEventCount evento(s) arcano(s) registrado(s)"
+                                isArcaneMode -> "$onlineCount en línea · $arcaneEventCount poder(es) registrado(s)"
+                                else -> "$onlineCount en línea ahora"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = ui.statusSuccess
+                            color = if (readOnlyHistory) ArcaneGlowViolet else ui.statusSuccess
                         )
                     }
                 }
@@ -271,6 +325,56 @@ fun RoomChatBottomSheet(
                 }
             }
 
+            if (isArcaneMode && !readOnlyHistory) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        false to "Todo (${messages.size})",
+                        true to "Poderes ($arcaneEventCount)"
+                    ).forEach { (onlyPowers, label) ->
+                        val selected = filterPowersOnly == onlyPowers
+                        val chipColor = if (onlyPowers) ArcaneGlowViolet else ui.accentBright
+                        Surface(
+                            shape = CircleShape,
+                            color = if (selected) chipColor.copy(alpha = 0.22f) else ui.bgCardDeep,
+                            border = BorderStroke(
+                                width = if (selected) 1.3.dp else 1.dp,
+                                color = if (selected) chipColor else ui.accent.copy(alpha = 0.25f)
+                            ),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { filterPowersOnly = onlyPowers }
+                                .testTag(if (onlyPowers) "chat_filter_powers" else "chat_filter_all")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (onlyPowers) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = chipColor,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (selected) chipColor else ui.textSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(6.dp))
             BrassRuleDivider()
             Spacer(modifier = Modifier.height(8.dp))
@@ -279,9 +383,9 @@ fun RoomChatBottomSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
-                    .heightIn(max = 320.dp)
+                    .heightIn(max = if (readOnlyHistory) 420.dp else 320.dp)
             ) {
-                if (messages.isEmpty()) {
+                if (displayedMessages.isEmpty()) {
                     Column(
                         modifier = Modifier
                             .align(Alignment.Center)
@@ -290,13 +394,17 @@ fun RoomChatBottomSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.ChatBubbleOutline,
+                            imageVector = if (readOnlyHistory || filterPowersOnly) Icons.Rounded.AutoAwesome else Icons.Rounded.ChatBubbleOutline,
                             contentDescription = null,
-                            tint = ui.accent.copy(alpha = 0.45f),
+                            tint = (if (readOnlyHistory || filterPowersOnly) ArcaneGlowViolet else ui.accent).copy(alpha = 0.55f),
                             modifier = Modifier.size(34.dp)
                         )
                         Text(
-                            text = "Saluda a la mesa o usa una frase rápida para coordinar la partida.",
+                            text = when {
+                                readOnlyHistory || filterPowersOnly -> "Aún no se han recogido runas ni lanzado poderes en esta partida."
+                                isArcaneMode -> "Aquí verás los mensajes de la sala y el historial de poderes arcanos en tiempo real."
+                                else -> "Saluda a la mesa o usa una frase rápida para coordinar la partida."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -309,14 +417,16 @@ fun RoomChatBottomSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(
-                            items = messages,
+                            items = displayedMessages,
                             key = { msg -> msg.id.ifBlank { "${msg.senderUid}_${msg.createdAt?.seconds}_${msg.text}" } }
                         ) { msg ->
                             val isMine = msg.senderUid == currentUserId
                             val timeLabel = msg.createdAt?.toDate()?.let { timeFormatter.format(it) } ?: ""
-                            if (msg.text.startsWith("🏳️ ")) {
+                            val eventKind = classifyChatEvent(msg.text)
+                            if (eventKind != ChatEventKind.NORMAL) {
                                 ChatSystemNoticePill(
                                     message = msg,
+                                    eventKind = eventKind,
                                     timeLabel = timeLabel
                                 )
                             } else {
@@ -331,100 +441,102 @@ fun RoomChatBottomSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            if (!readOnlyHistory) {
+                Spacer(modifier = Modifier.height(10.dp))
 
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                contentPadding = PaddingValues(horizontal = 2.dp)
-            ) {
-                items(QUICK_CHAT_PHRASES) { phrase ->
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    contentPadding = PaddingValues(horizontal = 2.dp)
+                ) {
+                    items(QUICK_CHAT_PHRASES) { phrase ->
+                        Surface(
+                            shape = CircleShape,
+                            color = ui.bgCardElevated,
+                            border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.34f)),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable(enabled = !isSending) {
+                                    onSendMessage(phrase)
+                                }
+                                .testTag("quick_chat_${phrase.hashCode()}")
+                        ) {
+                            Text(
+                                text = phrase,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                color = ui.accentBright,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val submit = {
+                        val trimmed = draftText.trim()
+                        if (trimmed.isNotEmpty() && !isSending) {
+                            onSendMessage(trimmed)
+                            draftText = ""
+                        }
+                    }
+                    OutlinedTextField(
+                        value = draftText,
+                        onValueChange = { if (it.length <= 240) draftText = it },
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = ui.textPrimary),
+                        placeholder = {
+                            Text(
+                                text = "Escribe un mensaje...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = ui.textSecondary
+                            )
+                        },
+                        minLines = 1,
+                        maxLines = 3,
+                        shape = RoundedCornerShape(16.dp),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { submit() }),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = ui.textPrimary,
+                            unfocusedTextColor = ui.textPrimary,
+                            cursorColor = ui.accentBright,
+                            focusedPlaceholderColor = ui.textSecondary,
+                            unfocusedPlaceholderColor = ui.textSecondary,
+                            focusedBorderColor = ui.accentBright,
+                            unfocusedBorderColor = ui.accent.copy(alpha = 0.35f),
+                            focusedContainerColor = ui.bgCardDeep,
+                            unfocusedContainerColor = ui.bgCardDeep
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 52.dp)
+                            .testTag("room_chat_input")
+                    )
+
+                    val canSend = draftText.trim().isNotEmpty() && !isSending
                     Surface(
                         shape = CircleShape,
-                        color = ui.bgCardElevated,
-                        border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.34f)),
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable(enabled = !isSending) {
-                                onSendMessage(phrase)
-                            }
-                            .testTag("quick_chat_${phrase.hashCode()}")
+                        color = if (canSend) ui.accent else ui.bgCardElevated,
+                        modifier = Modifier.requiredSize(48.dp)
                     ) {
-                        Text(
-                            text = phrase,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                            color = ui.accentBright,
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                val submit = {
-                    val trimmed = draftText.trim()
-                    if (trimmed.isNotEmpty() && !isSending) {
-                        onSendMessage(trimmed)
-                        draftText = ""
-                    }
-                }
-                OutlinedTextField(
-                    value = draftText,
-                    onValueChange = { if (it.length <= 240) draftText = it },
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = ui.textPrimary),
-                    placeholder = {
-                        Text(
-                            text = "Escribe un mensaje...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = ui.textSecondary
-                        )
-                    },
-                    minLines = 1,
-                    maxLines = 3,
-                    shape = RoundedCornerShape(16.dp),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { submit() }),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = ui.textPrimary,
-                        unfocusedTextColor = ui.textPrimary,
-                        cursorColor = ui.accentBright,
-                        focusedPlaceholderColor = ui.textSecondary,
-                        unfocusedPlaceholderColor = ui.textSecondary,
-                        focusedBorderColor = ui.accentBright,
-                        unfocusedBorderColor = ui.accent.copy(alpha = 0.35f),
-                        focusedContainerColor = ui.bgCardDeep,
-                        unfocusedContainerColor = ui.bgCardDeep
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 52.dp)
-                        .testTag("room_chat_input")
-                )
-
-                val canSend = draftText.trim().isNotEmpty() && !isSending
-                Surface(
-                    shape = CircleShape,
-                    color = if (canSend) ui.accent else ui.bgCardElevated,
-                    modifier = Modifier.requiredSize(48.dp)
-                ) {
-                    IconButton(
-                        onClick = submit,
-                        enabled = canSend,
-                        modifier = Modifier
-                            .requiredSize(48.dp)
-                            .testTag("room_chat_send_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Send,
-                            contentDescription = "Enviar mensaje",
-                            tint = if (canSend) ui.onAccent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                            modifier = Modifier.size(20.dp)
-                        )
+                        IconButton(
+                            onClick = submit,
+                            enabled = canSend,
+                            modifier = Modifier
+                                .requiredSize(48.dp)
+                                .testTag("room_chat_send_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Send,
+                                contentDescription = "Enviar mensaje",
+                                tint = if (canSend) ui.onAccent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -435,10 +547,19 @@ fun RoomChatBottomSheet(
 @Composable
 private fun ChatSystemNoticePill(
     message: RoomChatMessage,
+    eventKind: ChatEventKind,
     timeLabel: String
 ) {
     val ui = DamasTheme.palette
     val pillShape = RoundedCornerShape(14.dp)
+    val tint = when (eventKind) {
+        ChatEventKind.ARCANE_CAST -> ArcaneGlowViolet
+        ChatEventKind.ARCANE_PICKUP -> ArcaneGlowCyan
+        ChatEventKind.ARCANE_SHIELD -> Color(0xFF60A5FA)
+        ChatEventKind.BLITZ_TIMEOUT -> BlitzGlowAmber
+        ChatEventKind.SURRENDER -> ui.statusError
+        ChatEventKind.NORMAL -> ui.accentBright
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -447,12 +568,15 @@ private fun ChatSystemNoticePill(
     ) {
         Row(
             modifier = Modifier
-                .widthIn(max = 310.dp)
+                .widthIn(max = 330.dp)
                 .clip(pillShape)
-                .background(ui.statusError.copy(alpha = 0.14f))
-                .border(1.dp, ui.statusError.copy(alpha = 0.40f), pillShape)
-                .padding(horizontal = 12.dp, vertical = 6.dp)
-                .testTag("chat_system_notice_pill"),
+                .background(tint.copy(alpha = 0.14f))
+                .border(1.dp, tint.copy(alpha = 0.48f), pillShape)
+                .padding(horizontal = 12.dp, vertical = 7.dp)
+                .testTag(
+                    if (isArcaneHistoryEvent(eventKind)) "chat_arcane_history_pill"
+                    else "chat_system_notice_pill"
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {

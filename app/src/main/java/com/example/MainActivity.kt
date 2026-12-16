@@ -172,6 +172,8 @@ fun DamasChinasApp(
                     onSelectGameMode = viewModel::setLocalGameMode,
                     turnTimerSeconds = state.localTurnTimerSeconds,
                     onSelectTurnTimerSeconds = viewModel::setLocalTurnTimerSeconds,
+                    blitzSeconds = state.localBlitzSeconds,
+                    onSelectBlitzSeconds = viewModel::setLocalBlitzSeconds,
                     onSelectPlayerCount = {
                         viewModel.playMenuSound()
                         viewModel.setLocalPlayerCount(it)
@@ -227,6 +229,8 @@ fun DamasChinasApp(
                         viewModel.playMenuSound()
                         viewModel.selectLobbyCorner(it)
                     },
+                    onSelectGameMode = viewModel::setLobbyGameMode,
+                    onSelectBlitzSeconds = viewModel::setLobbyBlitzSeconds,
                     onStartMatch = viewModel::startMultiplayerMatch,
                     onBack = viewModel::navigateHome
                 )
@@ -264,6 +268,7 @@ fun DamasChinasApp(
                         viewModel.selectLobbyCorner(it)
                     },
                     onSelectGameMode = viewModel::setLobbyGameMode,
+                    onSelectBlitzSeconds = viewModel::setLobbyBlitzSeconds,
                     onStartMatch = viewModel::startMultiplayerMatch,
                     onBack = viewModel::navigateHome
                 )
@@ -302,7 +307,8 @@ fun DamasChinasApp(
                     turnRemainingSeconds = state.turnRemainingSeconds,
                     blitzClocksBySlot = state.blitzClocksBySlot,
                     timeoutNotice = state.timeoutNotice,
-                    showChatAction = state.sessionMode != SessionMode.LOCAL,
+                    showChatAction = state.sessionMode != SessionMode.LOCAL ||
+                        state.gameState?.gameMode == com.example.game.GameMode.ARCANE,
                     unreadChatCount = state.unreadChatCount,
                     onOpenChat = {
                         viewModel.playMenuSound()
@@ -363,25 +369,29 @@ fun DamasChinasApp(
         RulesDialog(onDismiss = { viewModel.setShowRules(false) })
     }
 
-    val activeNetworkGame = state.gameState
+    val activeGameForSheet = state.gameState
     if (
         state.screen == AppScreen.GAME &&
         state.isChatOpen &&
-        state.sessionMode != SessionMode.LOCAL &&
-        activeNetworkGame != null
+        activeGameForSheet != null &&
+        (state.sessionMode != SessionMode.LOCAL || activeGameForSheet.gameMode == com.example.game.GameMode.ARCANE)
     ) {
+        val isLocalHistoryOnly = state.sessionMode == SessionMode.LOCAL
         val transportLabel = when (state.sessionMode) {
             SessionMode.WIFI_HOST, SessionMode.WIFI_CLIENT -> "Wi-Fi"
             SessionMode.BT_HOST, SessionMode.BT_CLIENT -> "Bluetooth"
+            SessionMode.LOCAL -> "Local"
             else -> "Sala"
         }
-        val activeHumans = activeNetworkGame.players.count { !it.isBot && !it.isEliminated }
+        val activeHumans = activeGameForSheet.players.count { !it.isBot && !it.isEliminated }
         RoomChatBottomSheet(
             roomCode = transportLabel,
             currentUserId = "slot_${state.localSlot}",
             messages = state.roomChatMessages,
             isSending = false,
             onlineCount = activeHumans,
+            isArcaneMode = activeGameForSheet.gameMode == com.example.game.GameMode.ARCANE,
+            readOnlyHistory = isLocalHistoryOnly,
             onSendMessage = viewModel::sendNetworkChatMessage,
             onDismiss = { viewModel.setChatOpen(false) }
         )

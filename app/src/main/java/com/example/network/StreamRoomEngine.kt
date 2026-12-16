@@ -36,18 +36,21 @@ sealed interface MultiplayerEvent {
         val activeCorners: List<StarCorner>,
         val localSlot: Int,
         val isHost: Boolean,
-        val gameMode: GameMode = GameMode.CLASSIC
+        val gameMode: GameMode = GameMode.CLASSIC,
+        val blitzSeconds: Int = com.example.game.BlitzMatchState.INITIAL_CLOCK_SECONDS
     ) : MultiplayerEvent
 
     data class MatchStarted(
         val players: List<PlayerInfo>,
         val gameMode: GameMode = GameMode.CLASSIC,
-        val seed: Long = 0L
+        val seed: Long = 0L,
+        val blitzSeconds: Int = com.example.game.BlitzMatchState.INITIAL_CLOCK_SECONDS
     ) : MultiplayerEvent
     data class MatchRematch(
         val players: List<PlayerInfo>,
         val gameMode: GameMode = GameMode.CLASSIC,
-        val seed: Long = 0L
+        val seed: Long = 0L,
+        val blitzSeconds: Int = com.example.game.BlitzMatchState.INITIAL_CLOCK_SECONDS
     ) : MultiplayerEvent
     data class RemoteMoveReceived(val move: ProtocolMessage.MoveAction) : MultiplayerEvent
     data class BlitzTimeoutReceived(
@@ -86,7 +89,8 @@ class RoomHostHub(
     private val transportLabel: String,
     private val onEvent: (MultiplayerEvent) -> Unit,
     private val hostAvatarId: String = "",
-    initialGameMode: GameMode = GameMode.CLASSIC
+    initialGameMode: GameMode = GameMode.CLASSIC,
+    initialBlitzSeconds: Int = com.example.game.BlitzMatchState.INITIAL_CLOCK_SECONDS
 ) {
     private data class RemoteClient(
         val slot: Int,
@@ -104,6 +108,7 @@ class RoomHostHub(
     private var matchInProgress = false
     private var activePlayersSnapshot: List<PlayerInfo> = emptyList()
     private var gameMode: GameMode = initialGameMode
+    private var blitzSeconds: Int = com.example.game.BlitzMatchState.normalizeInitialClockSeconds(initialBlitzSeconds)
 
     // Customizable color line configuration and per-slot corner assignments
     private var colorConfig = BoardColorConfig(playerCount = 2)
@@ -123,6 +128,17 @@ class RoomHostHub(
             stateMutex.withLock {
                 if (matchInProgress || gameMode == mode) return@withLock
                 gameMode = mode
+                emitLobbyUpdateLocked()
+            }
+        }
+    }
+
+    fun setBlitzSeconds(seconds: Int) {
+        val safe = com.example.game.BlitzMatchState.normalizeInitialClockSeconds(seconds)
+        scope.launch(Dispatchers.IO) {
+            stateMutex.withLock {
+                if (matchInProgress || blitzSeconds == safe) return@withLock
+                blitzSeconds = safe
                 emitLobbyUpdateLocked()
             }
         }
@@ -389,35 +405,35 @@ class RoomHostHub(
 
     fun startMatch(addBotIfSolo: Boolean = false) {
         scope.launch(Dispatchers.IO) {
-            val (players, mode) = stateMutex.withLock {
+            val (players, mode, blitzSec) = stateMutex.withLock {
                 reconcileSeatAssignmentsLocked()
                 val built = buildCurrentPlayersLocked(includeBotWhenAlone = addBotIfSolo)
-                if (built.size < 2) return@withLock (emptyList<PlayerInfo>() to gameMode)
+                if (built.size < 2) return@withLock Triple(emptyList<PlayerInfo>(), gameMode, blitzSeconds)
                 matchInProgress = true
                 activePlayersSnapshot = built
-                built to gameMode
+                Triple(built, gameMode, blitzSeconds)
             }
             if (players.size < 2) {
                 onEvent(MultiplayerEvent.StatusBanner("Espera al menos a 1 jugador más para comenzar.", isError = true))
                 return@launch
             }
             val seed = Random.nextLong()
-            broadcastToAllExcept(ProtocolMessage.StartGame(players, mode, seed), excludeSlot = -1)
-            onEvent(MultiplayerEvent.MatchStarted(players, mode, seed))
+            broadcastToAllExcept(ProtocolMessage.StartGame(players, mode, seed, blitzSec), excludeSlot = -1)
+            onEvent(MultiplayerEvent.MatchStarted(players, mode, seed, blitzSec))
         }
     }
 
     fun requestRematch() {
         scope.launch(Dispatchers.IO) {
-            val (players, mode) = stateMutex.withLock {
+            val (players, mode, blitzSec) = stateMutex.withLock {
                 val list = if (activePlayersSnapshot.size < 2) buildCurrentPlayersLocked(false)
                 else activePlayersSnapshot
-                list to gameMode
+                Triple(list, gameMode, blitzSeconds)
             }
             if (players.size < 2) return@launch
             val seed = Random.nextLong()
-            broadcastToAllExcept(ProtocolMessage.Rematch(players, mode, seed), excludeSlot = -1)
-            onEvent(MultiplayerEvent.MatchRematch(players, mode, seed))
+            broadcastToAllExcept(ProtocolMessage.Rematch(players, mode, seed, blitzSec), excludeSlot = -1)
+            onEvent(MultiplayerEvent.MatchRematch(players, mode, seed, blitzSec))
         }
     }
 
@@ -538,13 +554,15 @@ class RoomHostHub(
         val players = buildCurrentPlayersLocked(includeBotWhenAlone = false)
         val activeCorners = colorConfig.activeCornersClockwise()
         val mode = gameMode
+        val blitzSec = blitzSeconds
         onEvent(
             MultiplayerEvent.LobbyChanged(
                 players = players,
                 activeCorners = activeCorners,
                 localSlot = 0,
                 isHost = true,
-                gameMode = mode
+                gameMode = mode,
+                blitzSeconds = blitzSec
             )
         )
         val clientsSnapshot = remoteClients.toList()
@@ -556,7 +574,8 @@ class RoomHostHub(
                     players = players,
                     activeCorners = activeCorners,
                     transportLabel = transportLabel,
-                    gameMode = mode
+                    gameMode = mode,
+                    blitzSeconds = blitzSec
                 )
             )
             sendToClient(client, payload)
@@ -669,15 +688,16 @@ class RoomClientSession(
                                     activeCorners = msg.activeCorners,
                                     localSlot = msg.yourSlot,
                                     isHost = false,
-                                    gameMode = msg.gameMode
+                                    gameMode = msg.gameMode,
+                                    blitzSeconds = msg.blitzSeconds
                                 )
                             )
                         }
                         is ProtocolMessage.StartGame -> {
-                            onEvent(MultiplayerEvent.MatchStarted(msg.players, msg.gameMode, msg.seed))
+                            onEvent(MultiplayerEvent.MatchStarted(msg.players, msg.gameMode, msg.seed, msg.blitzSeconds))
                         }
                         is ProtocolMessage.Rematch -> {
-                            onEvent(MultiplayerEvent.MatchRematch(msg.players, msg.gameMode, msg.seed))
+                            onEvent(MultiplayerEvent.MatchRematch(msg.players, msg.gameMode, msg.seed, msg.blitzSeconds))
                         }
                         is ProtocolMessage.MoveAction -> {
                             onEvent(MultiplayerEvent.RemoteMoveReceived(msg))

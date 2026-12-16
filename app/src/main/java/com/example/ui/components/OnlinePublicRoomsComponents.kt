@@ -682,7 +682,11 @@ private fun PublicRoomCardItem(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                GameModeBadgePill(gameMode = room.parsedGameMode, compact = true)
+                GameModeBadgePill(
+                    gameMode = room.parsedGameMode,
+                    compact = true,
+                    blitzSeconds = if (isBlitz) room.parsedBlitzSeconds else null
+                )
                 if (!isBlitz) {
                     TurnTimerBadgePill(turnTimerSeconds = room.turnTimer.toInt(), compact = true)
                 }

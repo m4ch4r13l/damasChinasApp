@@ -67,7 +67,7 @@ fun RulesDialog(onDismiss: () -> Unit) {
                 RuleRow(
                     icon = Icons.Rounded.Bolt,
                     title = "Modo Relámpago (Blitz)",
-                    body = "Cada jugador tiene un reloj global de 20 segundos que solo corre durante su turno. Cada salto que acerque tu ficha hacia tu triángulo meta suma +5s (hasta +15s por turno). Si llegas a 00:00 en 1 vs 1 pierdes al instante; en 3+ jugadores quedas eliminado, tus fichas en triángulos exteriores desaparecen y tus fichas en el hexágono central se convierten en piedras grises neutras que sirven de puente."
+                    body = "Cada jugador tiene un reloj global a elegir entre 10, 20 o 30 segundos que solo corre durante su turno. Cada salto que acerque tu ficha hacia tu triángulo meta suma +5s (hasta +15s por turno). Si llegas a 00:00 en 1 vs 1 pierdes al instante; en 3+ jugadores quedas eliminado, tus fichas en triángulos exteriores desaparecen y tus fichas en el hexágono central se convierten en piedras grises neutras que sirven de puente."
                 )
                 RuleRow(
                     icon = Icons.Rounded.Public,

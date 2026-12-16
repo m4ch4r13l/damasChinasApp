@@ -140,6 +140,7 @@ data class OnlineRoom(
     val presence: Map<String, Any?> = emptyMap(),
     val readyMap: Map<String, Any?> = emptyMap(),
     val turnTimer: Long = 0L,
+    val blitzSeconds: Long = 0L,
     @ServerTimestamp val turnStartedAt: Timestamp? = null,
     val timeoutCount: Long = 0L,
     val lastTimeoutName: String? = null,
@@ -151,6 +152,9 @@ data class OnlineRoom(
 
     val parsedGameMode: GameMode
         get() = GameMode.fromWire(gameMode)
+
+    val parsedBlitzSeconds: Int
+        get() = BlitzMatchState.normalizeInitialClockSeconds(blitzSeconds.toInt())
 
     val parsedArcaneState: ArcaneMatchState?
         get() = ArcaneMatchState.fromFirestoreMap(arcaneState)
@@ -337,7 +341,7 @@ data class OnlineRoom(
             arcane = if (parsedGameMode == GameMode.ARCANE) parsedArcaneState else null,
             turnTimerSeconds = if (parsedGameMode == GameMode.BLITZ) 0 else turnTimer.toInt().coerceAtLeast(0),
             blitz = if (parsedGameMode == GameMode.BLITZ) {
-                parsedBlitzState ?: BlitzMatchState.createInitial(playerInfos)
+                parsedBlitzState ?: BlitzMatchState.createInitial(playerInfos, initialSeconds = parsedBlitzSeconds)
             } else {
                 null
             }

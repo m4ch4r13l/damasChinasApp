@@ -21,9 +21,13 @@ data class BlitzMatchState(
     val stoneObstacles: Set<HexCoord> = emptySet(),
     val lastBonusEvent: BlitzBonusEvent? = null,
     val lastTimeoutSlot: Int? = null,
-    val lastTimeoutName: String? = null
+    val lastTimeoutName: String? = null,
+    val initialClockSeconds: Int = INITIAL_CLOCK_SECONDS
 ) {
-    fun remainingFor(slot: Int): Int = remainingSecondsBySlot[slot] ?: INITIAL_CLOCK_SECONDS
+    val urgentThresholdSeconds: Int
+        get() = urgentThresholdFor(initialClockSeconds)
+
+    fun remainingFor(slot: Int): Int = remainingSecondsBySlot[slot] ?: initialClockSeconds
 
     fun withClockFor(slot: Int, seconds: Int): BlitzMatchState = copy(
         remainingSecondsBySlot = remainingSecondsBySlot + (slot to seconds.coerceIn(0, MAX_CLOCK_SECONDS))
@@ -42,6 +46,7 @@ data class BlitzMatchState(
                 .sortedWith(compareBy<HexCoord> { it.r }.thenBy { it.q })
                 .map { "${it.q},${it.r}" }
         )
+        put("initSec", normalizeInitialClockSeconds(initialClockSeconds).toLong())
         lastBonusEvent?.let { ev ->
             put("bSeq", ev.seq.toLong())
             put("bSlot", ev.playerSlot.toLong())
@@ -52,16 +57,33 @@ data class BlitzMatchState(
     }
 
     companion object {
+        val ALLOWED_INITIAL_CLOCK_SECONDS = listOf(10, 20, 30)
         const val INITIAL_CLOCK_SECONDS = 20
         const val JUMP_BONUS_SECONDS = 5
         const val MAX_TURN_BONUS_SECONDS = 15
         const val URGENT_THRESHOLD_SECONDS = 8
         const val MAX_CLOCK_SECONDS = 3600
 
-        fun createInitial(players: List<PlayerInfo>): BlitzMatchState = BlitzMatchState(
-            remainingSecondsBySlot = players.associate { it.slot to INITIAL_CLOCK_SECONDS },
-            stoneObstacles = emptySet()
-        )
+        fun normalizeInitialClockSeconds(seconds: Int): Int =
+            if (seconds in ALLOWED_INITIAL_CLOCK_SECONDS) seconds else INITIAL_CLOCK_SECONDS
+
+        fun urgentThresholdFor(initialSeconds: Int): Int = when {
+            initialSeconds <= 10 -> 5
+            initialSeconds <= 20 -> 7
+            else -> 8
+        }
+
+        fun createInitial(
+            players: List<PlayerInfo>,
+            initialSeconds: Int = INITIAL_CLOCK_SECONDS
+        ): BlitzMatchState {
+            val safeInit = normalizeInitialClockSeconds(initialSeconds)
+            return BlitzMatchState(
+                remainingSecondsBySlot = players.associate { it.slot to safeInit },
+                stoneObstacles = emptySet(),
+                initialClockSeconds = safeInit
+            )
+        }
 
         fun fromFirestoreMap(raw: Map<String, Any?>?): BlitzMatchState? {
             if (raw == null) return null
@@ -93,13 +115,17 @@ data class BlitzMatchState(
 
             val toSlot = (raw["toSlot"] as? Number)?.toInt()
             val toName = (raw["toName"] as? String)?.trim()?.take(30)?.takeIf { it.isNotBlank() }
+            val initSec = (raw["initSec"] as? Number)?.toInt()
+                ?.let { normalizeInitialClockSeconds(it) }
+                ?: INITIAL_CLOCK_SECONDS
 
             return BlitzMatchState(
                 remainingSecondsBySlot = clocksMap,
                 stoneObstacles = stones,
                 lastBonusEvent = bonusEvent,
                 lastTimeoutSlot = toSlot,
-                lastTimeoutName = toName
+                lastTimeoutName = toName,
+                initialClockSeconds = initSec
             )
         }
 

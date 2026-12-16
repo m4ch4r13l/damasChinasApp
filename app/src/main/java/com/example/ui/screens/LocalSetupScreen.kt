@@ -64,6 +64,8 @@ fun LocalSetupScreen(
     onSelectGameMode: (GameMode) -> Unit,
     turnTimerSeconds: Int,
     onSelectTurnTimerSeconds: (Int) -> Unit,
+    blitzSeconds: Int,
+    onSelectBlitzSeconds: (Int) -> Unit,
     onSelectPlayerCount: (Int) -> Unit,
     onSelectBotCount: (Int) -> Unit,
     onSelectCpuDifficulty: (CpuDifficulty) -> Unit,
@@ -124,7 +126,9 @@ fun LocalSetupScreen(
                 TurnTimerSelectorCard(
                     selectedSeconds = turnTimerSeconds,
                     onSelectSeconds = onSelectTurnTimerSeconds,
-                    isBlitzMode = gameMode == GameMode.BLITZ
+                    isBlitzMode = gameMode == GameMode.BLITZ,
+                    blitzSeconds = blitzSeconds,
+                    onSelectBlitzSeconds = onSelectBlitzSeconds
                 )
 
                 ArtisanalPanel(contentPadding = 16.dp) {

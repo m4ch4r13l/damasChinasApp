@@ -177,7 +177,8 @@ class OnlineRoomRepository(
         cpuDifficulty: CpuDifficulty = CpuDifficulty.MEDIUM,
         isPublic: Boolean = false,
         gameMode: GameMode = GameMode.CLASSIC,
-        turnTimerSeconds: Int = 0
+        turnTimerSeconds: Int = 0,
+        blitzSeconds: Int = BlitzMatchState.INITIAL_CLOCK_SECONDS
     ): Result<String> {
         val code = generateRoomCode()
         val path = "$COLLECTION_ONLINE_ROOMS/$code"
@@ -213,31 +214,37 @@ class OnlineRoomRepository(
             }
             val initialPlayers = listOf(hostRecord) + botRecords
 
-            val payload = mapOf(
-                "roomCode" to code,
-                "hostUid" to uid,
-                "status" to OnlineRoomStatus.WAITING.wireValue,
-                "isPublic" to isPublic,
-                "maxPlayers" to safeMax,
-                "memberUids" to listOf(uid),
-                "players" to initialPlayers.map { it.toFirestoreMap() },
-                "cpuDifficulty" to cpuDifficulty.wireValue,
-                "activeCorners" to activeCorners.map { it.id.toLong() },
-                "gameMode" to gameMode.wireValue,
-                "turnTimer" to (if (gameMode == GameMode.BLITZ) 0L else if (turnTimerSeconds == 60) 60L else 0L),
-                "boardState" to "",
-                "currentTurnIndex" to 0L,
-                "currentTurnUid" to uid,
-                "moveCount" to 0L,
-                "presence" to mapOf(
-                    uid to mapOf(
-                        "active" to true,
-                        "seenAt" to FieldValue.serverTimestamp()
+            val payload = buildMap<String, Any> {
+                put("roomCode", code)
+                put("hostUid", uid)
+                put("status", OnlineRoomStatus.WAITING.wireValue)
+                put("isPublic", isPublic)
+                put("maxPlayers", safeMax)
+                put("memberUids", listOf(uid))
+                put("players", initialPlayers.map { it.toFirestoreMap() })
+                put("cpuDifficulty", cpuDifficulty.wireValue)
+                put("activeCorners", activeCorners.map { it.id.toLong() })
+                put("gameMode", gameMode.wireValue)
+                put("turnTimer", if (gameMode == GameMode.BLITZ) 0L else if (turnTimerSeconds == 60) 60L else 0L)
+                if (gameMode == GameMode.BLITZ) {
+                    put("blitzSeconds", BlitzMatchState.normalizeInitialClockSeconds(blitzSeconds).toLong())
+                }
+                put("boardState", "")
+                put("currentTurnIndex", 0L)
+                put("currentTurnUid", uid)
+                put("moveCount", 0L)
+                put(
+                    "presence",
+                    mapOf(
+                        uid to mapOf(
+                            "active" to true,
+                            "seenAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                ),
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
+                )
+                put("createdAt", FieldValue.serverTimestamp())
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
             db.collection(COLLECTION_ONLINE_ROOMS).document(code).set(payload).await()
             Result.success(code)
         } catch (e: CancellationException) {
@@ -609,7 +616,8 @@ class OnlineRoomRepository(
             val initialState = ChineseCheckersEngine.createInitialState(
                 players = orderedClockwise.map { it.toPlayerInfo() },
                 gameMode = room.parsedGameMode,
-                turnTimerSeconds = room.turnTimer.toInt().coerceAtLeast(0)
+                turnTimerSeconds = room.turnTimer.toInt().coerceAtLeast(0),
+                blitzSeconds = room.parsedBlitzSeconds
             )
             val encodedBoard = ChineseCheckersEngine.encodeBoardState(initialState.board)
 
@@ -697,7 +705,9 @@ class OnlineRoomRepository(
             }
 
             val docRef = db.collection(COLLECTION_ONLINE_ROOMS).document(code)
+            var didUpdate = true
             if (isBotTurn) {
+                didUpdate = false
                 // Atomic transaction prevents duplicate CPU moves if multiple seated devices fire simultaneously.
                 db.runTransaction { transaction ->
                     val liveSnap = transaction.get(docRef)
@@ -710,11 +720,30 @@ class OnlineRoomRepository(
                         liveTurnUid == room.currentTurnUid
                     ) {
                         transaction.update(docRef, updatePayload)
+                        didUpdate = true
                     }
                     null
                 }.await()
             } else {
                 docRef.update(updatePayload).await()
+            }
+
+            if (didUpdate && room.parsedGameMode == GameMode.ARCANE) {
+                val prevSeq = room.parsedArcaneState?.lastEvent?.seq ?: 0
+                val ev = nextState.arcane?.lastEvent
+                if (ev != null && ev.seq > prevSeq) {
+                    val actorRec = records.firstOrNull { it.slot.toInt() == ev.actorSlot }
+                        ?: records.firstOrNull { it.uid == uid }
+                    runCatching {
+                        sendChatMessage(
+                            roomCode = code,
+                            text = ev.toChatHistoryText(),
+                            senderName = actorRec?.name?.take(18)?.ifBlank { ev.actorName } ?: ev.actorName,
+                            senderCornerId = actorRec?.cornerId?.toInt() ?: 0,
+                            senderAvatarId = actorRec?.avatarId.orEmpty()
+                        )
+                    }
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -762,7 +791,9 @@ class OnlineRoomRepository(
             }
 
             val docRef = db.collection(COLLECTION_ONLINE_ROOMS).document(code)
+            var didUpdate = true
             if (isBotTurn) {
+                didUpdate = false
                 val expectedSeq = room.parsedArcaneState?.actionSeq?.toLong() ?: 0L
                 db.runTransaction { transaction ->
                     val liveSnap = transaction.get(docRef)
@@ -778,11 +809,31 @@ class OnlineRoomRepository(
                         liveSeq == expectedSeq
                     ) {
                         transaction.update(docRef, updatePayload)
+                        didUpdate = true
                     }
                     null
                 }.await()
             } else {
                 docRef.update(updatePayload).await()
+            }
+
+            if (didUpdate) {
+                val prevSeq = room.parsedArcaneState?.lastEvent?.seq ?: 0
+                val ev = nextArcane.lastEvent
+                if (ev != null && ev.seq > prevSeq) {
+                    val records = room.parsedPlayers
+                    val actorRec = records.firstOrNull { it.slot.toInt() == ev.actorSlot }
+                        ?: records.firstOrNull { it.uid == uid }
+                    runCatching {
+                        sendChatMessage(
+                            roomCode = code,
+                            text = ev.toChatHistoryText(),
+                            senderName = actorRec?.name?.take(18)?.ifBlank { ev.actorName } ?: ev.actorName,
+                            senderCornerId = actorRec?.cornerId?.toInt() ?: 0,
+                            senderAvatarId = actorRec?.avatarId.orEmpty()
+                        )
+                    }
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

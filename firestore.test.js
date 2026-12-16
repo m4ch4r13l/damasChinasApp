@@ -2022,6 +2022,129 @@ test("Relámpago (Blitz) rooms validate gameMode/turnTimer, sync blitzState cloc
   );
 });
 
+test("Blitz rooms support selectable 10s/20s/30s blitzSeconds + initSec and keep blitzSeconds immutable; Arcane chat history logs succeed", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  const B10 = "BLZ10A";
+  const B30 = "BLZ30A";
+  const BAD_SEC = "BLZBAD";
+  const BAD_CLS = "CLSBAD";
+  const ARC_LOG = "ARCLOG";
+
+  // 10s and 30s Blitz rooms succeed
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(B10).set({
+      ...makeWaitingRoomPayload(ALICE_UID),
+      roomCode: B10,
+      gameMode: "blitz",
+      turnTimer: 0,
+      blitzSeconds: 10,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(B30).set({
+      ...makeWaitingRoomPayload(ALICE_UID),
+      roomCode: B30,
+      gameMode: "blitz",
+      turnTimer: 0,
+      blitzSeconds: 30,
+    })
+  );
+
+  // Invalid blitzSeconds value (15) or setting blitzSeconds on a classic room fails
+  await assertFails(
+    aliceDb.collection("online_rooms").doc(BAD_SEC).set({
+      ...makeWaitingRoomPayload(ALICE_UID),
+      roomCode: BAD_SEC,
+      gameMode: "blitz",
+      turnTimer: 0,
+      blitzSeconds: 15,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("online_rooms").doc(BAD_CLS).set({
+      ...makeWaitingRoomPayload(ALICE_UID),
+      roomCode: BAD_CLS,
+      gameMode: "classic",
+      turnTimer: 0,
+      blitzSeconds: 20,
+    })
+  );
+
+  // Bob joins 10s room; starting match with blitzState.initSec = 10 succeeds
+  await assertSucceeds(
+    bobDb.collection("online_rooms").doc(B10).update({
+      memberUids: [ALICE_UID, BOB_UID],
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 3, host: false },
+      ],
+      updatedAt: pastTime(5000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(B10).update({
+      status: "playing",
+      players: [
+        { uid: ALICE_UID, name: "Alice", slot: 0, cornerId: 0, host: true },
+        { uid: BOB_UID, name: "Bob", slot: 1, cornerId: 3, host: false },
+      ],
+      boardState: makeBoardState("0", "3"),
+      blitzState: {
+        clocks: { "0": 10, "1": 10 },
+        stones: [],
+        initSec: 10,
+      },
+      currentTurnIndex: 0,
+      currentTurnUid: ALICE_UID,
+      moveCount: 0,
+      turnStartedAt: pastTime(4500),
+      updatedAt: pastTime(4500),
+    })
+  );
+
+  // Mutating blitzSeconds after room creation fails
+  await assertFails(
+    aliceDb.collection("online_rooms").doc(B10).update({
+      blitzSeconds: 30,
+      updatedAt: pastTime(4200),
+    })
+  );
+
+  // Arcane room allows seated members to post automatic Arcane power & pickup history messages
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(ARC_LOG).set({
+      ...makeWaitingRoomPayload(ALICE_UID),
+      roomCode: ARC_LOG,
+      gameMode: "arcane",
+      turnTimer: 0,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(ARC_LOG).collection("messages").doc("arc_1").set({
+      roomCode: ARC_LOG,
+      senderUid: ALICE_UID,
+      senderName: "Alice",
+      senderCornerId: 0,
+      senderAvatarId: "crown",
+      text: "🔮 Alice obtuvo Congelar al caer en una runa.",
+      createdAt: pastTime(3000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("online_rooms").doc(ARC_LOG).collection("messages").doc("arc_2").set({
+      roomCode: ARC_LOG,
+      senderUid: ALICE_UID,
+      senderName: "Alice",
+      senderCornerId: 0,
+      senderAvatarId: "crown",
+      text: "✨ Alice usó Congelar: congeló una ficha rival por 1 ronda.",
+      createdAt: pastTime(2800),
+    })
+  );
+});
+
 
 
 

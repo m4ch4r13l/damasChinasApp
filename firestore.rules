@@ -63,11 +63,12 @@ service cloud.firestore {
     function isValidBlitzState(b) {
       return b is map &&
              b.size() >= 2 &&
-             b.size() <= 7 &&
+             b.size() <= 8 &&
              b.keys().hasAll(['clocks', 'stones']) &&
-             b.keys().hasOnly(['clocks', 'stones', 'bSeq', 'bSlot', 'bSec', 'toSlot', 'toName']) &&
+             b.keys().hasOnly(['clocks', 'stones', 'initSec', 'bSeq', 'bSlot', 'bSec', 'toSlot', 'toName']) &&
              b.clocks is map && b.clocks.size() >= 2 && b.clocks.size() <= 6 &&
              b.stones is list && b.stones.size() <= 61 &&
+             (!('initSec' in b) || b.initSec in [10, 20, 30]) &&
              (!('bSeq' in b) || (b.bSeq is int && b.bSeq >= 1)) &&
              (!('bSlot' in b) || (b.bSlot is int && b.bSlot >= 0 && b.bSlot < 6)) &&
              (!('bSec' in b) || (b.bSec is int && b.bSec >= 5 && b.bSec <= 15)) &&
@@ -85,8 +86,8 @@ service cloud.firestore {
              ]) &&
              data.keys().hasOnly([
                'roomCode', 'hostUid', 'status', 'isPublic', 'maxPlayers', 'memberUids',
-               'players', 'cpuDifficulty', 'activeCorners', 'gameMode', 'turnTimer', 'boardState',
-               'currentTurnIndex', 'currentTurnUid', 'moveCount', 'presence', 'createdAt', 'updatedAt'
+               'players', 'cpuDifficulty', 'activeCorners', 'gameMode', 'turnTimer', 'blitzSeconds',
+               'boardState', 'currentTurnIndex', 'currentTurnUid', 'moveCount', 'presence', 'createdAt', 'updatedAt'
              ]) &&
              data.roomCode == roomCode &&
              data.hostUid == uid &&
@@ -106,6 +107,7 @@ service cloud.firestore {
              (!('activeCorners' in data) || (data.activeCorners is list && data.activeCorners.size() >= 2 && data.activeCorners.size() <= 6)) &&
              (!('gameMode' in data) || data.gameMode in ['classic', 'arcane', 'blitz']) &&
              (!('turnTimer' in data) || data.turnTimer in [0, 60]) &&
+             (!('blitzSeconds' in data) || (data.blitzSeconds in [10, 20, 30] && 'gameMode' in data && data.gameMode == 'blitz')) &&
              (!('gameMode' in data) || data.gameMode != 'blitz' || !('turnTimer' in data) || data.turnTimer == 0) &&
              data.boardState == '' &&
              data.currentTurnIndex == 0 &&
@@ -460,6 +462,7 @@ service cloud.firestore {
              next.createdAt == prev.createdAt &&
              (!('gameMode' in prev) ? !('gameMode' in next) : next.gameMode == prev.gameMode) &&
              (!('turnTimer' in prev) ? !('turnTimer' in next) : next.turnTimer == prev.turnTimer) &&
+             (!('blitzSeconds' in prev) ? !('blitzSeconds' in next) : next.blitzSeconds == prev.blitzSeconds) &&
              (!('arcaneState' in changed) || isValidArcaneState(next.arcaneState)) &&
              (!('blitzState' in changed) || isValidBlitzState(next.blitzState)) &&
              (

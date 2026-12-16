@@ -18,12 +18,14 @@ sealed interface ProtocolMessage {
         val players: List<PlayerInfo>,
         val activeCorners: List<StarCorner>,
         val transportLabel: String,
-        val gameMode: GameMode = GameMode.CLASSIC
+        val gameMode: GameMode = GameMode.CLASSIC,
+        val blitzSeconds: Int = com.example.game.BlitzMatchState.INITIAL_CLOCK_SECONDS
     ) : ProtocolMessage
     data class StartGame(
         val players: List<PlayerInfo>,
         val gameMode: GameMode = GameMode.CLASSIC,
-        val seed: Long = 0L
+        val seed: Long = 0L,
+        val blitzSeconds: Int = com.example.game.BlitzMatchState.INITIAL_CLOCK_SECONDS
     ) : ProtocolMessage
     data class MoveAction(
         val playerSlot: Int,
@@ -44,7 +46,8 @@ sealed interface ProtocolMessage {
     data class Rematch(
         val players: List<PlayerInfo>,
         val gameMode: GameMode = GameMode.CLASSIC,
-        val seed: Long = 0L
+        val seed: Long = 0L,
+        val blitzSeconds: Int = com.example.game.BlitzMatchState.INITIAL_CLOCK_SECONDS
     ) : ProtocolMessage
     data class EndMatch(
         val actorSlot: Int,
@@ -81,6 +84,7 @@ object GameProtocol {
                 json.put("yourSlot", message.yourSlot)
                 json.put("transport", message.transportLabel)
                 json.put("gameMode", message.gameMode.wireValue)
+                json.put("blitzSec", message.blitzSeconds)
                 json.put("players", encodePlayers(message.players))
                 val cornersArr = JSONArray()
                 for (c in message.activeCorners) cornersArr.put(c.id)
@@ -90,6 +94,7 @@ object GameProtocol {
                 json.put("type", "START")
                 json.put("gameMode", message.gameMode.wireValue)
                 json.put("seed", message.seed)
+                json.put("blitzSec", message.blitzSeconds)
                 json.put("players", encodePlayers(message.players))
             }
             is ProtocolMessage.MoveAction -> {
@@ -142,6 +147,7 @@ object GameProtocol {
                 json.put("type", "REMATCH")
                 json.put("gameMode", message.gameMode.wireValue)
                 json.put("seed", message.seed)
+                json.put("blitzSec", message.blitzSeconds)
                 json.put("players", encodePlayers(message.players))
             }
             is ProtocolMessage.EndMatch -> {
@@ -196,13 +202,19 @@ object GameProtocol {
                         players = players,
                         activeCorners = activeCorners,
                         transportLabel = json.optString("transport", "Multijugador"),
-                        gameMode = GameMode.fromWire(json.optString("gameMode", GameMode.CLASSIC.wireValue))
+                        gameMode = GameMode.fromWire(json.optString("gameMode", GameMode.CLASSIC.wireValue)),
+                        blitzSeconds = com.example.game.BlitzMatchState.normalizeInitialClockSeconds(
+                            json.optInt("blitzSec", com.example.game.BlitzMatchState.INITIAL_CLOCK_SECONDS)
+                        )
                     )
                 }
                 "START" -> ProtocolMessage.StartGame(
                     players = decodePlayers(json.optJSONArray("players")),
                     gameMode = GameMode.fromWire(json.optString("gameMode", GameMode.CLASSIC.wireValue)),
-                    seed = json.optLong("seed", 0L)
+                    seed = json.optLong("seed", 0L),
+                    blitzSeconds = com.example.game.BlitzMatchState.normalizeInitialClockSeconds(
+                        json.optInt("blitzSec", com.example.game.BlitzMatchState.INITIAL_CLOCK_SECONDS)
+                    )
                 )
                 "MOVE" -> {
                     val from = HexCoord(json.getInt("fromQ"), json.getInt("fromR"))
@@ -253,7 +265,10 @@ object GameProtocol {
                 "REMATCH" -> ProtocolMessage.Rematch(
                     players = decodePlayers(json.optJSONArray("players")),
                     gameMode = GameMode.fromWire(json.optString("gameMode", GameMode.CLASSIC.wireValue)),
-                    seed = json.optLong("seed", 0L)
+                    seed = json.optLong("seed", 0L),
+                    blitzSeconds = com.example.game.BlitzMatchState.normalizeInitialClockSeconds(
+                        json.optInt("blitzSec", com.example.game.BlitzMatchState.INITIAL_CLOCK_SECONDS)
+                    )
                 )
                 "END_MATCH" -> ProtocolMessage.EndMatch(
                     actorSlot = json.optInt("slot", 0),

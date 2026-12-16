@@ -112,6 +112,7 @@ data class DamasUiState(
     val localBotCount: Int = 1,
     val localGameMode: GameMode = GameMode.CLASSIC,
     val localTurnTimerSeconds: Int = 0,
+    val localBlitzSeconds: Int = BlitzMatchState.INITIAL_CLOCK_SECONDS,
 
     // Wi-Fi server / client
     val wifiTabIsHost: Boolean = true,
@@ -142,6 +143,7 @@ data class DamasUiState(
     val lobbyPlayers: List<PlayerInfo> = emptyList(),
     val lobbyActiveCorners: List<StarCorner> = listOf(StarCorner.BOTTOM, StarCorner.TOP),
     val lobbyGameMode: GameMode = GameMode.CLASSIC,
+    val lobbyBlitzSeconds: Int = BlitzMatchState.INITIAL_CLOCK_SECONDS,
     val localSlot: Int = 0,
     val isHost: Boolean = true,
 
@@ -666,11 +668,26 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setLocalBlitzSeconds(seconds: Int) {
+        soundEngine.playMenuTap()
+        val normalized = BlitzMatchState.normalizeInitialClockSeconds(seconds)
+        _uiState.update { it.copy(localBlitzSeconds = normalized) }
+    }
+
     fun setLobbyGameMode(mode: GameMode) {
         soundEngine.playMenuTap()
         _uiState.update { it.copy(lobbyGameMode = mode) }
         if (_uiState.value.isHost) {
             hostHub?.setGameMode(mode)
+        }
+    }
+
+    fun setLobbyBlitzSeconds(seconds: Int) {
+        soundEngine.playMenuTap()
+        val normalized = BlitzMatchState.normalizeInitialClockSeconds(seconds)
+        _uiState.update { it.copy(lobbyBlitzSeconds = normalized) }
+        if (_uiState.value.isHost) {
+            hostHub?.setBlitzSeconds(normalized)
         }
     }
 
@@ -702,7 +719,8 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         val initialGame = ChineseCheckersEngine.createInitialState(
             players = players,
             gameMode = state.localGameMode,
-            turnTimerSeconds = effectiveTurnTimer
+            turnTimerSeconds = effectiveTurnTimer,
+            blitzSeconds = state.localBlitzSeconds
         )
         val autoRotation = players.first().corner.autoRotationDegrees()
         soundEngine.playRoomConnected()
@@ -722,7 +740,10 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                 matchEndSummary = null,
                 turnRemainingSeconds = if (effectiveTurnTimer > 0) effectiveTurnTimer else null,
                 blitzClocksBySlot = initialGame.blitz?.remainingSecondsBySlot.orEmpty(),
-                timeoutNotice = null
+                timeoutNotice = null,
+                roomChatMessages = emptyList(),
+                isChatOpen = false,
+                unreadChatCount = 0
             )
         }
         restartLocalTurnTimer()
@@ -791,7 +812,8 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
             transportLabel = "Wi-Fi",
             onEvent = ::handleMultiplayerEvent,
             hostAvatarId = _uiState.value.playerAvatar.id,
-            initialGameMode = _uiState.value.lobbyGameMode
+            initialGameMode = _uiState.value.lobbyGameMode,
+            initialBlitzSeconds = _uiState.value.lobbyBlitzSeconds
         )
         hostHub = hub
 
@@ -959,7 +981,8 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
             transportLabel = "Bluetooth",
             onEvent = ::handleMultiplayerEvent,
             hostAvatarId = _uiState.value.playerAvatar.id,
-            initialGameMode = _uiState.value.lobbyGameMode
+            initialGameMode = _uiState.value.lobbyGameMode,
+            initialBlitzSeconds = _uiState.value.lobbyBlitzSeconds
         )
         hostHub = hub
 
@@ -1443,6 +1466,7 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                 canUndo = ui.sessionMode == SessionMode.LOCAL && undoHistory.isNotEmpty()
             )
         }
+        logArcaneEventToChat(previous = game, next = next)
         if (ui.sessionMode != SessionMode.LOCAL) {
             if (ui.isHost) {
                 hostHub?.broadcastHostArcaneCast(power, target, game.currentPlayer.slot)
@@ -1482,6 +1506,7 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                 validMoves = emptyMap()
             )
         }
+        logArcaneEventToChat(previous = game, next = next)
         val winner = next.winner
         if (winner != null) {
             val iWon = winner.slot == ui.localSlot
@@ -1489,6 +1514,22 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             soundEngine.playCrystalPop(2)
         }
+    }
+
+    private fun logArcaneEventToChat(previous: GameState?, next: GameState) {
+        if (next.gameMode != GameMode.ARCANE) return
+        val prevSeq = previous?.arcane?.lastEvent?.seq ?: 0
+        val ev = next.arcane?.lastEvent ?: return
+        if (ev.seq <= prevSeq) return
+        val actor = next.players.firstOrNull { it.slot == ev.actorSlot } ?: next.currentPlayer
+        appendLocalChatMessage(
+            senderSlot = actor.slot,
+            senderName = actor.name,
+            senderCornerId = actor.corner.id,
+            senderAvatarId = actor.avatarId,
+            text = ev.toChatHistoryText(),
+            countAsUnread = false
+        )
     }
 
     fun undoLocalMove() {
@@ -1606,6 +1647,8 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        logArcaneEventToChat(previous = current, next = next)
+
         if (next.winner != null) {
             cancelLocalTurnTimer()
             cancelBlitzClockTimer()
@@ -1685,6 +1728,7 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                     target = botPowerChoice.target
                 )
                 if (castResult != null) {
+                    val prevBeforeBotCast = workingState
                     val postCast = castResult.nextState
                     workingState = postCast
                     withContext(Dispatchers.Main) {
@@ -1695,6 +1739,7 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                                 validMoves = emptyMap()
                             )
                         }
+                        logArcaneEventToChat(previous = prevBeforeBotCast, next = postCast)
                         if (postCast.winner != null) {
                             soundEngine.playMatchEnd()
                         } else {
@@ -1739,6 +1784,7 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                             lobbyPlayers = event.players,
                             lobbyActiveCorners = event.activeCorners,
                             lobbyGameMode = event.gameMode,
+                            lobbyBlitzSeconds = event.blitzSeconds,
                             localSlot = event.localSlot,
                             isHost = event.isHost
                         )
@@ -1746,11 +1792,11 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 is MultiplayerEvent.MatchStarted -> {
                     soundEngine.playRoomConnected()
-                    startNetworkedBoard(event.players, event.gameMode, event.seed)
+                    startNetworkedBoard(event.players, event.gameMode, event.seed, event.blitzSeconds)
                 }
                 is MultiplayerEvent.MatchRematch -> {
                     soundEngine.playRoomConnected()
-                    startNetworkedBoard(event.players, event.gameMode, event.seed)
+                    startNetworkedBoard(event.players, event.gameMode, event.seed, event.blitzSeconds)
                     showBanner("¡Nueva partida iniciada!")
                 }
                 is MultiplayerEvent.RemoteMoveReceived -> {
@@ -1831,7 +1877,8 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
     private fun startNetworkedBoard(
         players: List<PlayerInfo>,
         gameMode: GameMode = GameMode.CLASSIC,
-        seed: Long = 0L
+        seed: Long = 0L,
+        blitzSeconds: Int = BlitzMatchState.INITIAL_CLOCK_SECONDS
     ) {
         if (players.size < 2) return
         networkMatchSeed = seed
@@ -1842,6 +1889,7 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
             players = players,
             gameMode = gameMode,
             turnTimerSeconds = 0,
+            blitzSeconds = blitzSeconds,
             random = kotlin.random.Random(seed)
         )
 

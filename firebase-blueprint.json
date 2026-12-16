@@ -62,7 +62,11 @@
         },
         "blitzState": {
           "type": "object",
-          "description": "Optional synchronized Relámpago (Blitz) match state ({clocks, stones, bSeq?, bSlot?, bSec?, toSlot?, toName?})."
+          "description": "Optional synchronized Relámpago (Blitz) match state ({clocks, stones, initSec?, bSeq?, bSlot?, bSec?, toSlot?, toName?})."
+        },
+        "blitzSeconds": {
+          "type": "integer",
+          "description": "Optional initial Relámpago (Blitz) global clock per player in seconds (10, 20, or 30)."
         },
         "turnTimer": {
           "type": "integer",

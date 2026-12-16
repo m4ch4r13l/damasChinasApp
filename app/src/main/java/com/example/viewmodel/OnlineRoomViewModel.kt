@@ -92,6 +92,7 @@ data class OnlineFeatureUiState(
     val createIsPublic: Boolean = false,
     val createGameMode: GameMode = GameMode.CLASSIC,
     val createTurnTimerSeconds: Int = 0,
+    val createBlitzSeconds: Int = BlitzMatchState.INITIAL_CLOCK_SECONDS,
     val publicFilterPlayers: Int? = null,
     val publicFilterGameMode: GameMode? = null,
     val createColorConfig: BoardColorConfig = BoardColorConfig(playerCount = 2),
@@ -467,10 +468,11 @@ class OnlineRoomViewModel(
             return
         }
 
-        val incomingFromOthers = messages.filter { msg ->
-            msg.id.isNotBlank() &&
-                knownChatMessageIds.add(msg.id) &&
-                msg.senderUid != currentUserId
+        val incomingNew = messages.filter { msg ->
+            msg.id.isNotBlank() && knownChatMessageIds.add(msg.id)
+        }
+        val incomingFromOthers = incomingNew.filter { msg ->
+            msg.senderUid != currentUserId && !isArcaneLogText(msg.text)
         }
 
         val chatOpen = _uiState.value.isChatOpen
@@ -492,6 +494,10 @@ class OnlineRoomViewModel(
                 )
             )
         }
+    }
+
+    private fun isArcaneLogText(text: String): Boolean {
+        return text.startsWith("✨ ") || text.startsWith("🔮 ") || text.startsWith("🛡️ ")
     }
 
     private fun handleRoomSnapshot(room: OnlineRoom?) {
@@ -666,6 +672,11 @@ class OnlineRoomViewModel(
             if (state.createGameMode == GameMode.BLITZ) state.copy(createTurnTimerSeconds = 0)
             else state.copy(createTurnTimerSeconds = if (seconds == 60) 60 else 0)
         }
+    }
+
+    fun selectCreateBlitzSeconds(seconds: Int) {
+        val normalized = BlitzMatchState.normalizeInitialClockSeconds(seconds)
+        _uiState.update { it.copy(createBlitzSeconds = normalized) }
     }
 
     fun selectPublicFilterPlayers(playerCount: Int?) {
@@ -916,6 +927,7 @@ class OnlineRoomViewModel(
         val isPublic = _uiState.value.createIsPublic
         val gameMode = _uiState.value.createGameMode
         val turnTimerSeconds = _uiState.value.createTurnTimerSeconds
+        val blitzSeconds = _uiState.value.createBlitzSeconds
         _uiState.update { it.copy(isBusy = true) }
         viewModelScope.launch {
             val result = repository.createRoom(
@@ -926,7 +938,8 @@ class OnlineRoomViewModel(
                 cpuDifficulty = cpuDifficulty,
                 isPublic = isPublic,
                 gameMode = gameMode,
-                turnTimerSeconds = turnTimerSeconds
+                turnTimerSeconds = turnTimerSeconds,
+                blitzSeconds = blitzSeconds
             )
             result.fold(
                 onSuccess = { code ->
@@ -1302,7 +1315,7 @@ class OnlineRoomViewModel(
         // Mode 1: Relámpago (Blitz) global chess clock per player
         if (room.parsedGameMode == GameMode.BLITZ) {
             val game = room.toGameState() ?: return
-            val blitz = game.blitz ?: BlitzMatchState.createInitial(game.players)
+            val blitz = game.blitz ?: BlitzMatchState.createInitial(game.players, initialSeconds = room.parsedBlitzSeconds)
             val activeSlot = game.currentPlayer.slot
             val storedActiveSec = blitz.remainingFor(activeSlot)
             val turnKey = "blitz:${room.roomCode}:${room.moveCount}:${room.currentTurnIndex}:${room.timeoutCount}"

@@ -759,6 +759,10 @@ private fun OnlineAuthenticatedContent(
                     onPlayMenuSound()
                     viewModel.selectCreateTurnTimerSeconds(it)
                 },
+                onSelectCreateBlitzSeconds = {
+                    onPlayMenuSound()
+                    viewModel.selectCreateBlitzSeconds(it)
+                },
                 onSelectPublicFilterPlayers = {
                     onPlayMenuSound()
                     viewModel.selectPublicFilterPlayers(it)
@@ -887,6 +891,7 @@ private fun OnlineAuthenticatedContent(
                 messages = uiState.chatMessages,
                 isSending = uiState.isSendingChat,
                 onlineCount = onlineCount,
+                isArcaneMode = activeRoom.parsedGameMode == GameMode.ARCANE,
                 onSendMessage = { text ->
                     viewModel.sendChatMessage(text, preferredPlayerName, playerAvatar.id)
                 },
@@ -921,6 +926,7 @@ private fun OnlineLobbyScreen(
     onSelectCreateVisibility: (Boolean) -> Unit,
     onSelectCreateGameMode: (GameMode) -> Unit,
     onSelectCreateTurnTimerSeconds: (Int) -> Unit,
+    onSelectCreateBlitzSeconds: (Int) -> Unit,
     onSelectPublicFilterPlayers: (Int?) -> Unit,
     onSelectPublicFilterGameMode: (GameMode?) -> Unit,
     onSelectWaitingVisibility: (Boolean) -> Unit,
@@ -1090,7 +1096,8 @@ private fun OnlineLobbyScreen(
                             ) {
                                 GameModeBadgePill(
                                     gameMode = waitingRoom.parsedGameMode,
-                                    compact = false
+                                    compact = false,
+                                    blitzSeconds = if (waitingRoom.parsedGameMode == GameMode.BLITZ) waitingRoom.parsedBlitzSeconds else null
                                 )
                                 if (waitingRoom.parsedGameMode != GameMode.BLITZ) {
                                     TurnTimerBadgePill(
@@ -1467,7 +1474,10 @@ private fun OnlineLobbyScreen(
                             TurnTimerSelectorCard(
                                 selectedSeconds = state.createTurnTimerSeconds,
                                 onSelectSeconds = { sec -> if (!state.isBusy) onSelectCreateTurnTimerSeconds(sec) },
-                                isBlitzMode = state.createGameMode == GameMode.BLITZ
+                                isBlitzMode = state.createGameMode == GameMode.BLITZ,
+                                blitzSeconds = state.createBlitzSeconds,
+                                onSelectBlitzSeconds = { sec -> if (!state.isBusy) onSelectCreateBlitzSeconds(sec) },
+                                enabled = !state.isBusy
                             )
 
                             RoomVisibilityToggleCard(
@@ -1853,7 +1863,11 @@ private fun OnlineRoomListItem(
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                GameModeBadgePill(gameMode = room.parsedGameMode, compact = true)
+                GameModeBadgePill(
+                    gameMode = room.parsedGameMode,
+                    compact = true,
+                    blitzSeconds = if (room.parsedGameMode == GameMode.BLITZ) room.parsedBlitzSeconds else null
+                )
                 if (room.parsedGameMode != GameMode.BLITZ) {
                     TurnTimerBadgePill(turnTimerSeconds = room.turnTimer.toInt(), compact = true)
                 }

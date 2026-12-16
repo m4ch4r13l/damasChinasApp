@@ -74,6 +74,7 @@ import com.example.game.ArcaneMatchState
 import com.example.game.ArcanePower
 import com.example.game.ArcanePowerEvent
 import com.example.game.ArcaneTargetingKind
+import com.example.game.BlitzMatchState
 import com.example.game.GameMode
 import com.example.game.HexCoord
 import com.example.game.PlayerInfo
@@ -276,7 +277,7 @@ private fun GameModeOptionTile(
                             modifier = Modifier.size(11.dp)
                         )
                         Text(
-                            text = "00:20 · +5s",
+                            text = "10·20·30s · +5s",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold
@@ -304,7 +305,8 @@ private fun GameModeOptionTile(
 fun GameModeBadgePill(
     gameMode: GameMode,
     modifier: Modifier = Modifier,
-    compact: Boolean = false
+    compact: Boolean = false,
+    blitzSeconds: Int? = null
 ) {
     val ui = DamasTheme.palette
     val isArcane = gameMode == GameMode.ARCANE
@@ -331,6 +333,7 @@ fun GameModeBadgePill(
     }
     val label = when {
         compact && isArcane -> "Arcano"
+        isBlitz && blitzSeconds != null -> "Relámpago · ${BlitzMatchState.normalizeInitialClockSeconds(blitzSeconds)}s"
         isBlitz -> "Relámpago"
         else -> gameMode.titleEs
     }
@@ -994,53 +997,121 @@ fun ArcaneAnnouncementBanner(
     }
 }
 
+@Composable
+fun BlitzClockDurationSelectorCard(
+    selectedSeconds: Int,
+    onSelectSeconds: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val ui = DamasTheme.palette
+    val normalizedSelected = BlitzMatchState.normalizeInitialClockSeconds(selectedSeconds)
+    val options = listOf(
+        Triple(10, "10s", "Extremo"),
+        Triple(20, "20s", "Rápido"),
+        Triple(30, "30s", "Táctico")
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("blitz_duration_selector_card"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Bolt,
+                contentDescription = null,
+                tint = BlitzGlowAmber,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = "Reloj inicial Relámpago",
+                style = MaterialTheme.typography.labelLarge,
+                color = BlitzGlowAmber
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            options.forEach { (seconds, label, subtitle) ->
+                val selected = normalizedSelected == seconds
+                val cardShape = RoundedCornerShape(15.dp)
+                val borderColor = if (selected) BlitzGlowAmber else BlitzGlowAmber.copy(alpha = 0.30f)
+                val bgBrush = if (selected) {
+                    Brush.verticalGradient(
+                        listOf(
+                            BlitzGlowAmber.copy(alpha = 0.26f),
+                            BlitzGlowOrange.copy(alpha = 0.14f),
+                            ui.bgCardDeep
+                        )
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        listOf(ui.bgCardTop.copy(alpha = 0.72f), ui.bgCardDeep.copy(alpha = 0.94f))
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(cardShape)
+                        .background(bgBrush)
+                        .border(if (selected) 1.6.dp else 1.dp, borderColor, cardShape)
+                        .clickable(enabled = enabled) { onSelectSeconds(seconds) }
+                        .padding(horizontal = 10.dp, vertical = 10.dp)
+                        .testTag("blitz_duration_option_$seconds"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = if (selected) Color(0xFFFFF3CD) else ui.textPrimary
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                        color = if (selected) BlitzGlowAmber else ui.textSecondary,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        Text(
+            text = "Banco global de ${normalizedSelected}s por jugador · +5s por salto hacia tu meta (máx. +15s por turno).",
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp, lineHeight = 13.5.sp),
+            color = ui.textSecondary
+        )
+    }
+}
+
 /**
  * Two-option turn timer selector ("Sin límite" vs "1 Minuto (60s)") usable in Local and Online match creation.
- * Automatically disabled with an explanatory Blitz badge when Relámpago (Blitz) mode is selected.
+ * Switches seamlessly to the Blitz 10s / 20s / 30s clock selector when Relámpago (Blitz) mode is selected.
  */
 @Composable
 fun TurnTimerSelectorCard(
     selectedSeconds: Int,
     onSelectSeconds: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    isBlitzMode: Boolean = false
+    isBlitzMode: Boolean = false,
+    blitzSeconds: Int = BlitzMatchState.INITIAL_CLOCK_SECONDS,
+    onSelectBlitzSeconds: (Int) -> Unit = {},
+    enabled: Boolean = true
 ) {
     val ui = DamasTheme.palette
     if (isBlitzMode) {
-        Surface(
-            shape = RoundedCornerShape(15.dp),
-            color = BlitzGlowAmber.copy(alpha = 0.10f),
-            border = BorderStroke(1.dp, BlitzGlowAmber.copy(alpha = 0.45f)),
+        BlitzClockDurationSelectorCard(
+            selectedSeconds = blitzSeconds,
+            onSelectSeconds = onSelectBlitzSeconds,
+            enabled = enabled,
             modifier = modifier
-                .fillMaxWidth()
-                .testTag("turn_timer_blitz_override_note")
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(9.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Bolt,
-                    contentDescription = null,
-                    tint = BlitzGlowAmber,
-                    modifier = Modifier.size(18.dp)
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Reloj global Relámpago activo (00:20)",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFFFF3CD)
-                    )
-                    Text(
-                        text = "El límite por turno está deshabilitado porque cada jugador usa su banco global de 20s (+5s por salto hacia la meta).",
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp, lineHeight = 13.5.sp),
-                        color = ui.textSecondary
-                    )
-                }
-            }
-        }
+        )
         return
     }
 

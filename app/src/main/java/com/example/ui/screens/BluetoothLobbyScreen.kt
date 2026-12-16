@@ -55,6 +55,7 @@ import com.example.game.StarCorner
 import com.example.network.BluetoothPeerDevice
 import com.example.network.BluetoothPermissionHelper
 import com.example.ui.components.ArtisanalPanel
+import com.example.ui.components.BlitzClockDurationSelectorCard
 import com.example.ui.components.GameModeBadgePill
 import com.example.ui.components.GameModeSelectorCard
 import com.example.ui.components.LobbyPlayersCard
@@ -77,6 +78,7 @@ fun BluetoothLobbyScreen(
     onSelectLobbyTriangleFor3: (Boolean) -> Unit,
     onSelectLobbyCorner: (StarCorner) -> Unit,
     onSelectGameMode: (GameMode) -> Unit,
+    onSelectBlitzSeconds: (Int) -> Unit,
     onStartMatch: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -246,6 +248,13 @@ fun BluetoothLobbyScreen(
                         onSelectMode = onSelectGameMode
                     )
 
+                    if (state.lobbyGameMode == GameMode.BLITZ) {
+                        BlitzClockDurationSelectorCard(
+                            selectedSeconds = state.lobbyBlitzSeconds,
+                            onSelectSeconds = onSelectBlitzSeconds
+                        )
+                    }
+
                     ArtisanalPanel(highlighted = state.btHosting, contentPadding = 18.dp) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -397,7 +406,11 @@ fun BluetoothLobbyScreen(
                                     color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.weight(1f)
                                 )
-                                GameModeBadgePill(gameMode = state.lobbyGameMode, compact = true)
+                                GameModeBadgePill(
+                                    gameMode = state.lobbyGameMode,
+                                    compact = true,
+                                    blitzSeconds = if (state.lobbyGameMode == GameMode.BLITZ) state.lobbyBlitzSeconds else null
+                                )
                             }
                         }
                     } else {

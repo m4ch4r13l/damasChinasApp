@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.TimerOff
 import androidx.compose.material.icons.rounded.Visibility
@@ -47,15 +48,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
@@ -79,6 +86,7 @@ import com.example.ui.components.ArcaneAnnouncementBanner
 import com.example.ui.components.ArcaneGlowViolet
 import com.example.ui.components.ArcanePowerDetailModal
 import com.example.ui.components.ArcaneTargetingUiState
+import com.example.ui.components.BoardShareHelper
 import com.example.ui.components.BoardThemePickerBar
 import com.example.ui.components.BoardVisualTheme
 import com.example.ui.components.ChineseCheckersBoardCanvas
@@ -91,6 +99,7 @@ import com.example.ui.theme.DamasTheme
 import com.example.viewmodel.DamasUiState
 import com.example.viewmodel.SessionMode
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun GameScreen(
@@ -203,16 +212,41 @@ fun GameScreen(
         }
     }
 
-    // Subtle haptic alert when active player's Blitz clock drops below 20 seconds
+    // Subtle haptic alert when active player's Blitz clock enters the urgent zone
     val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val boardGraphicsLayer = rememberGraphicsLayer()
+    var isSharingBoard by remember { mutableStateOf(false) }
+
+    val triggerShareBoard: () -> Unit = {
+        if (!isSharingBoard) {
+            isSharingBoard = true
+            coroutineScope.launch {
+                try {
+                    val capturedBitmap = boardGraphicsLayer.toImageBitmap().asAndroidBitmap()
+                    BoardShareHelper.shareBoardBitmap(
+                        context = context,
+                        boardBitmap = capturedBitmap,
+                        game = game,
+                        roomCodeBadge = roomCodeBadge
+                    )
+                } finally {
+                    isSharingBoard = false
+                }
+            }
+        }
+    }
+
     val activeBlitzSec = if (game.gameMode == GameMode.BLITZ) {
         blitzClocksBySlot[game.currentPlayer.slot] ?: game.blitz?.remainingFor(game.currentPlayer.slot)
     } else {
         null
     }
-    LaunchedEffect(activeBlitzSec, isMyTurn, isMatchOver) {
+    val blitzUrgentSec = game.blitz?.urgentThresholdSeconds ?: BlitzMatchState.URGENT_THRESHOLD_SECONDS
+    LaunchedEffect(activeBlitzSec, isMyTurn, isMatchOver, blitzUrgentSec) {
         val sec = activeBlitzSec ?: return@LaunchedEffect
-        if (isMyTurn && !isMatchOver && sec in 1 until BlitzMatchState.URGENT_THRESHOLD_SECONDS) {
+        if (isMyTurn && !isMatchOver && sec in 1 until blitzUrgentSec) {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
     }
@@ -340,9 +374,12 @@ fun GameScreen(
                                 onEndMatchClick = { showMatchOptionsDialog = true },
                                 onRulesClick = onOpenRules,
                                 gameMode = game.gameMode,
+                                blitzInitialSeconds = game.blitz?.initialClockSeconds,
                                 showChatAction = showChatAction,
+                                isLocalArcaneHistory = state.sessionMode == SessionMode.LOCAL && game.gameMode == GameMode.ARCANE,
                                 unreadChatCount = unreadChatCount,
-                                onChatClick = onOpenChat
+                                onChatClick = onOpenChat,
+                                onShareBoardClick = triggerShareBoard
                             )
                             BoardThemePickerBar(
                                 visible = showThemePicker,
@@ -419,6 +456,12 @@ fun GameScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
+                            .drawWithContent {
+                                boardGraphicsLayer.record {
+                                    this@drawWithContent.drawContent()
+                                }
+                                drawLayer(boardGraphicsLayer)
+                            }
                     )
                 }
             } else {
@@ -444,9 +487,12 @@ fun GameScreen(
                         onEndMatchClick = { showMatchOptionsDialog = true },
                         onRulesClick = onOpenRules,
                         gameMode = game.gameMode,
+                        blitzInitialSeconds = game.blitz?.initialClockSeconds,
                         showChatAction = showChatAction,
+                        isLocalArcaneHistory = state.sessionMode == SessionMode.LOCAL && game.gameMode == GameMode.ARCANE,
                         unreadChatCount = unreadChatCount,
                         onChatClick = onOpenChat,
+                        onShareBoardClick = triggerShareBoard,
                         modifier = Modifier.widthIn(max = 600.dp)
                     )
 
@@ -502,6 +548,12 @@ fun GameScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
+                            .drawWithContent {
+                                boardGraphicsLayer.record {
+                                    this@drawWithContent.drawContent()
+                                }
+                                drawLayer(boardGraphicsLayer)
+                            }
                     )
 
                     TurnStatusDock(
@@ -705,26 +757,54 @@ fun GameScreen(
                                 color = ui.textSecondary
                             )
                         }
-                        OutlinedButton(
-                            onClick = { isInspectingFinalBoard = true },
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.2.dp, ui.accentBright.copy(alpha = 0.72f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("victory_view_board_button")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Visibility,
-                                contentDescription = null,
-                                tint = ui.accentBright,
-                                modifier = Modifier.size(19.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Ver tablero",
-                                color = ui.accentBright
-                            )
+                            OutlinedButton(
+                                onClick = { isInspectingFinalBoard = true },
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(1.2.dp, ui.accentBright.copy(alpha = 0.72f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .testTag("victory_view_board_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Visibility,
+                                    contentDescription = null,
+                                    tint = ui.accentBright,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Ver tablero",
+                                    color = ui.accentBright,
+                                    maxLines = 1
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = triggerShareBoard,
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(1.2.dp, ui.accentBright.copy(alpha = 0.72f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .testTag("victory_share_board_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Share,
+                                    contentDescription = null,
+                                    tint = ui.accentBright,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Compartir",
+                                    color = ui.accentBright,
+                                    maxLines = 1
+                                )
+                            }
                         }
                         OutlinedButton(
                             onClick = onExitToHome,

@@ -37,6 +37,7 @@ import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Chat
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.TimerOff
 import androidx.compose.material.icons.rounded.Tune
@@ -106,188 +108,282 @@ fun GameTopActionBar(
     onRulesClick: () -> Unit,
     modifier: Modifier = Modifier,
     gameMode: GameMode = GameMode.CLASSIC,
+    blitzInitialSeconds: Int? = null,
     showChatAction: Boolean = false,
+    isLocalArcaneHistory: Boolean = false,
     unreadChatCount: Int = 0,
-    onChatClick: () -> Unit = {}
+    onChatClick: () -> Unit = {},
+    onShareBoardClick: () -> Unit = {}
 ) {
     val ui = DamasTheme.palette
     val (modeLabel, modeIcon) = when (sessionMode) {
         SessionMode.LOCAL -> "Mesa Local" to Icons.Rounded.Groups
-        SessionMode.ONLINE_CLOUD -> (if (!roomCodeBadge.isNullOrBlank()) "Online · $roomCodeBadge" else "Online") to Icons.Rounded.Public
-        SessionMode.WIFI_HOST -> "Servidor Wi-Fi" to Icons.Rounded.Hub
+        SessionMode.ONLINE_CLOUD -> (if (!roomCodeBadge.isNullOrBlank()) "Sala $roomCodeBadge" else "Online") to Icons.Rounded.Public
+        SessionMode.WIFI_HOST -> "Wi-Fi Host" to Icons.Rounded.Hub
         SessionMode.WIFI_CLIENT -> "Wi-Fi" to Icons.Rounded.Hub
-        SessionMode.BT_HOST -> "Sala Bluetooth" to Icons.Rounded.Bluetooth
+        SessionMode.BT_HOST -> "BT Host" to Icons.Rounded.Bluetooth
         SessionMode.BT_CLIENT -> "Bluetooth" to Icons.Rounded.Bluetooth
     }
 
-    Row(
+    Column(
         modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        HudCircleAction(
-            onClick = onBackClick,
-            tag = "game_back_button"
+        // Row 1: Navigation + Room identity + Mode badge + Share & Always-Visible Surrender Flag
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = stringResource(R.string.cd_back),
-                tint = ui.textPrimary,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-
-        Surface(
-            shape = CircleShape,
-            color = ui.bgCardBottom.copy(alpha = 0.90f),
-            border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.36f))
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = modeIcon,
-                    contentDescription = null,
-                    tint = ui.accentBright,
-                    modifier = Modifier.size(15.dp)
-                )
-                Text(
-                    text = modeLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = ui.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        if (gameMode == GameMode.ARCANE || gameMode == GameMode.BLITZ) {
-            GameModeBadgePill(
-                gameMode = gameMode,
-                compact = true
-            )
-        }
-
-        Spacer(modifier = Modifier.weight(1f))
-
-        if (sessionMode == SessionMode.LOCAL) {
             HudCircleAction(
-                onClick = onUndoClick,
-                enabled = canUndo,
-                tag = "game_undo_button"
+                onClick = onBackClick,
+                tag = "game_back_button",
+                circleSize = 40.dp
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.Undo,
-                    contentDescription = stringResource(R.string.cd_undo),
-                    tint = if (canUndo) ui.textPrimary
-                    else ui.textSecondary.copy(alpha = 0.35f),
-                    modifier = Modifier.size(20.dp)
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = stringResource(R.string.cd_back),
+                    tint = ui.textPrimary,
+                    modifier = Modifier.size(19.dp)
                 )
             }
-        }
 
-        HudCircleAction(
-            onClick = onToggleThemePicker,
-            highlighted = isThemePickerOpen,
-            accentColor = ui.accentBright,
-            tag = "game_theme_button"
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Rounded.Palette,
-                    contentDescription = stringResource(R.string.cd_board_style),
-                    tint = if (isThemePickerOpen) ui.accentBright else ui.textPrimary,
-                    modifier = Modifier.size(20.dp)
-                )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(boardTheme.previewSwatch)
-                        .border(1.dp, ui.accentBright, CircleShape)
-                )
-            }
-        }
-
-        if (showChatAction) {
-            HudCircleAction(
-                onClick = onChatClick,
-                highlighted = unreadChatCount > 0,
-                accentColor = ui.statusSuccess,
-                tag = "game_chat_button"
+            Surface(
+                shape = CircleShape,
+                color = ui.bgCardBottom.copy(alpha = 0.90f),
+                border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.36f)),
+                modifier = Modifier.weight(1f, fill = false)
             ) {
-                Box(contentAlignment = Alignment.Center) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
                     Icon(
-                        imageVector = if (unreadChatCount > 0) Icons.Rounded.Chat else Icons.Rounded.ChatBubbleOutline,
-                        contentDescription = stringResource(R.string.cd_room_chat),
-                        tint = if (unreadChatCount > 0) ui.statusSuccess else ui.textPrimary,
+                        imageVector = modeIcon,
+                        contentDescription = null,
+                        tint = ui.accentBright,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = modeLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ui.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (gameMode == GameMode.ARCANE || gameMode == GameMode.BLITZ) {
+                GameModeBadgePill(
+                    gameMode = gameMode,
+                    compact = true,
+                    blitzSeconds = if (gameMode == GameMode.BLITZ) blitzInitialSeconds else null
+                )
+            }
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            HudCircleAction(
+                onClick = onShareBoardClick,
+                accentColor = ui.accentBright,
+                tag = "game_share_board_button",
+                circleSize = 40.dp
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Share,
+                    contentDescription = stringResource(R.string.cd_share_board),
+                    tint = ui.accentBright,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            if (showEndMatchAction) {
+                HudCircleAction(
+                    onClick = onEndMatchClick,
+                    highlighted = true,
+                    accentColor = ui.statusError,
+                    tag = "game_end_match_button",
+                    circleSize = 40.dp
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Flag,
+                        contentDescription = stringResource(R.string.cd_end_match),
+                        tint = ui.statusError,
                         modifier = Modifier.size(19.dp)
                     )
-                    if (unreadChatCount > 0) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .size(15.dp)
-                                .clip(CircleShape)
-                                .background(ui.statusSuccess)
-                                .border(1.dp, ui.bgCardDeep, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = if (unreadChatCount > 9) "9+" else "$unreadChatCount",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 8.5.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = ui.onAccent
-                            )
-                        }
-                    }
                 }
             }
         }
 
-        if (showEndMatchAction) {
-            HudCircleAction(
-                onClick = onEndMatchClick,
-                accentColor = ui.statusError,
-                tag = "game_end_match_button"
+        // Row 2: Compact, evenly distributed utility strip (never overflows on any phone width)
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = ui.bgCardBottom.copy(alpha = 0.86f),
+            border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.24f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Flag,
-                    contentDescription = stringResource(R.string.cd_end_match),
-                    tint = ui.statusError,
-                    modifier = Modifier.size(19.dp)
-                )
+                if (sessionMode == SessionMode.LOCAL) {
+                    HudUtilityChip(
+                        label = "Deshacer",
+                        enabled = canUndo,
+                        onClick = onUndoClick,
+                        tag = "game_undo_button",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Undo,
+                            contentDescription = stringResource(R.string.cd_undo),
+                            tint = if (canUndo) ui.textPrimary else ui.textSecondary.copy(alpha = 0.35f),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+
+                HudUtilityChip(
+                    label = "Estilo",
+                    highlighted = isThemePickerOpen,
+                    accentColor = ui.accentBright,
+                    onClick = onToggleThemePicker,
+                    tag = "game_theme_button",
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Palette,
+                            contentDescription = stringResource(R.string.cd_board_style),
+                            tint = if (isThemePickerOpen) ui.accentBright else ui.textPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(6.5.dp)
+                                .clip(CircleShape)
+                                .background(boardTheme.previewSwatch)
+                                .border(1.dp, ui.accentBright, CircleShape)
+                        )
+                    }
+                }
+
+                if (showChatAction) {
+                    val chatAccent = when {
+                        unreadChatCount > 0 -> ui.statusSuccess
+                        isLocalArcaneHistory -> ArcaneGlowViolet
+                        else -> ui.accentBright
+                    }
+                    val chatLabel = when {
+                        isLocalArcaneHistory -> "Historial"
+                        unreadChatCount > 0 -> "Chat (${if (unreadChatCount > 9) "9+" else unreadChatCount})"
+                        else -> "Chat"
+                    }
+                    HudUtilityChip(
+                        label = chatLabel,
+                        highlighted = unreadChatCount > 0 || isLocalArcaneHistory,
+                        accentColor = chatAccent,
+                        onClick = onChatClick,
+                        tag = "game_chat_button",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                isLocalArcaneHistory -> Icons.Rounded.AutoAwesome
+                                unreadChatCount > 0 -> Icons.Rounded.Chat
+                                else -> Icons.Rounded.ChatBubbleOutline
+                            },
+                            contentDescription = stringResource(
+                                if (isLocalArcaneHistory) R.string.cd_arcane_history else R.string.cd_room_chat
+                            ),
+                            tint = when {
+                                unreadChatCount > 0 -> ui.statusSuccess
+                                isLocalArcaneHistory -> ArcaneGlowViolet
+                                else -> ui.textPrimary
+                            },
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+
+                HudUtilityChip(
+                    label = "Rotar",
+                    onClick = onRotateClick,
+                    tag = "game_rotate_button",
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.RotateRight,
+                        contentDescription = stringResource(R.string.cd_rotate_board),
+                        tint = ui.textPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+
+                HudUtilityChip(
+                    label = "Reglas",
+                    onClick = onRulesClick,
+                    tag = "game_rules_button",
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                        contentDescription = stringResource(R.string.cd_rules),
+                        tint = ui.accentBright,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
+    }
+}
 
-        HudCircleAction(
-            onClick = onRotateClick,
-            tag = "game_rotate_button"
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.RotateRight,
-                contentDescription = stringResource(R.string.cd_rotate_board),
-                tint = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.size(20.dp)
+@Composable
+private fun HudUtilityChip(
+    label: String,
+    onClick: () -> Unit,
+    tag: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    highlighted: Boolean = false,
+    accentColor: Color = DamasTheme.palette.accentBright,
+    icon: @Composable () -> Unit
+) {
+    val ui = DamasTheme.palette
+    val shape = RoundedCornerShape(10.dp)
+    Row(
+        modifier = modifier
+            .clip(shape)
+            .background(
+                if (highlighted) accentColor.copy(alpha = 0.16f) else Color.Transparent
             )
-        }
-
-        HudCircleAction(
-            onClick = onRulesClick,
-            tag = "game_rules_button"
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
-                contentDescription = stringResource(R.string.cd_rules),
-                tint = ui.accentBright,
-                modifier = Modifier.size(20.dp)
-            )
-        }
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 7.dp)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
+    ) {
+        icon()
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 10.5.sp,
+                fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium
+            ),
+            color = when {
+                !enabled -> ui.textSecondary.copy(alpha = 0.40f)
+                highlighted -> accentColor
+                else -> ui.textPrimary.copy(alpha = 0.90f)
+            },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -456,6 +552,7 @@ private fun HudCircleAction(
     enabled: Boolean = true,
     highlighted: Boolean = false,
     accentColor: Color = DamasTheme.palette.accentBright,
+    circleSize: androidx.compose.ui.unit.Dp = 44.dp,
     content: @Composable () -> Unit
 ) {
     val ui = DamasTheme.palette
@@ -466,7 +563,7 @@ private fun HudCircleAction(
             width = if (highlighted) 1.4.dp else 1.dp,
             color = if (highlighted) accentColor else ui.accent.copy(alpha = if (enabled) 0.28f else 0.10f)
         ),
-        modifier = Modifier.size(44.dp)
+        modifier = Modifier.size(circleSize)
     ) {
         IconButton(
             onClick = onClick,
@@ -542,10 +639,11 @@ fun PlayersProgressStrip(
                     val progress = ChineseCheckersEngine.progressCount(game, player.corner)
                     val isMe = isNetworked && player.slot == localSlot
                     val arcane = game.arcane
+                    val blitzUrgentSec = game.blitz?.urgentThresholdSeconds ?: BlitzMatchState.URGENT_THRESHOLD_SECONDS
                     val playerClockSec = if (isBlitz) {
                         blitzClocksBySlot[player.slot]
                             ?: game.blitz?.remainingFor(player.slot)
-                            ?: BlitzMatchState.INITIAL_CLOCK_SECONDS
+                            ?: (game.blitz?.initialClockSeconds ?: BlitzMatchState.INITIAL_CLOCK_SECONDS)
                     } else {
                         null
                     }
@@ -563,6 +661,7 @@ fun PlayersProgressStrip(
                         hasArcaneShield = arcane?.hasShield(player.slot) == true,
                         isArcaneSkipped = arcane?.isSkipped(player.slot) == true,
                         blitzClockSeconds = playerClockSec,
+                        blitzUrgentThreshold = blitzUrgentSec,
                         blitzBonusSeconds = bonusForThisPlayer?.bonusSeconds,
                         modifier = Modifier.weight(1f)
                     )
@@ -589,6 +688,7 @@ private fun PlayerProgressCard(
     hasArcaneShield: Boolean = false,
     isArcaneSkipped: Boolean = false,
     blitzClockSeconds: Int? = null,
+    blitzUrgentThreshold: Int = BlitzMatchState.URGENT_THRESHOLD_SECONDS,
     blitzBonusSeconds: Int? = null,
     modifier: Modifier = Modifier
 ) {
@@ -599,7 +699,7 @@ private fun PlayerProgressCard(
     val isUrgentClock = blitzClockSeconds != null &&
         !isEliminated &&
         isTurn &&
-        blitzClockSeconds < BlitzMatchState.URGENT_THRESHOLD_SECONDS
+        blitzClockSeconds < blitzUrgentThreshold
     val borderColor by animateColorAsState(
         targetValue = when {
             isUrgentClock -> Color(0xFFFF5252)
@@ -817,6 +917,7 @@ private fun PlayerProgressCard(
                         isActive = isTurn,
                         pulseScale = pipScale,
                         compact = compactTier >= 1,
+                        urgentThresholdSeconds = blitzUrgentThreshold,
                         testTag = "blitz_player_clock_${player.slot}"
                     )
                     BlitzBonusFloatingTag(
@@ -844,11 +945,12 @@ fun BlitzClockPill(
     pulseScale: Float,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    urgentThresholdSeconds: Int = BlitzMatchState.URGENT_THRESHOLD_SECONDS,
     testTag: String = "blitz_clock_pill"
 ) {
     val ui = DamasTheme.palette
     val safeSec = seconds.coerceAtLeast(0)
-    val isUrgent = safeSec < BlitzMatchState.URGENT_THRESHOLD_SECONDS
+    val isUrgent = safeSec < urgentThresholdSeconds
     val tint = when {
         isUrgent && isActive -> Color(0xFFFF5252)
         isUrgent -> Color(0xFFFF8A80)
@@ -980,15 +1082,17 @@ fun TurnStatusDock(
     val isPreviewing = !isFinished && !isMyTurn && !hasLocalEliminated && selectedHole != null
     val hasChainJump = !isFinished && selectedHole != null && validMoves.values.any { it.size > 2 }
     val isBlitzMode = game.gameMode == GameMode.BLITZ
+    val blitzInitialSec = (game.blitz?.initialClockSeconds ?: BlitzMatchState.INITIAL_CLOCK_SECONDS).coerceAtLeast(1)
+    val blitzUrgentSec = game.blitz?.urgentThresholdSeconds ?: BlitzMatchState.URGENT_THRESHOLD_SECONDS
     val activeBlitzSeconds = if (isBlitzMode) {
         (blitzClocksBySlot[active.slot]
             ?: game.blitz?.remainingFor(active.slot)
-            ?: BlitzMatchState.INITIAL_CLOCK_SECONDS).coerceAtLeast(0)
+            ?: blitzInitialSec).coerceAtLeast(0)
     } else {
         null
     }
     val hasBlitzClock = isBlitzMode && !isFinished && activeBlitzSeconds != null
-    val isBlitzUrgent = hasBlitzClock && (activeBlitzSeconds ?: 0) < BlitzMatchState.URGENT_THRESHOLD_SECONDS
+    val isBlitzUrgent = hasBlitzClock && (activeBlitzSeconds ?: 0) < blitzUrgentSec
     val hasTurnTimer = !isBlitzMode && game.turnTimerSeconds > 0 && !isFinished && turnRemainingSeconds != null
     val safeRemaining = (turnRemainingSeconds ?: game.turnTimerSeconds).coerceIn(0, game.turnTimerSeconds.coerceAtLeast(1))
     val isTimerUrgent = hasTurnTimer && safeRemaining <= 10
@@ -1217,7 +1321,7 @@ fun TurnStatusDock(
                 }
             }
         } else if (hasBlitzClock) {
-            val dockBlitzSec = activeBlitzSeconds ?: BlitzMatchState.INITIAL_CLOCK_SECONDS
+            val dockBlitzSec = activeBlitzSeconds ?: blitzInitialSec
             val dockPulseScale = 0.85f + ((beaconAlpha - 0.22f) / 0.43f) * 0.37f
             Column(
                 horizontalAlignment = Alignment.End,
@@ -1228,6 +1332,7 @@ fun TurnStatusDock(
                     isActive = true,
                     pulseScale = dockPulseScale,
                     compact = false,
+                    urgentThresholdSeconds = blitzUrgentSec,
                     testTag = "blitz_dock_clock_badge"
                 )
                 BlitzBonusFloatingTag(
@@ -1288,7 +1393,7 @@ fun TurnStatusDock(
         }
     }
     if (hasBlitzClock) {
-        val targetFraction = ((activeBlitzSeconds ?: 0).toFloat() / BlitzMatchState.INITIAL_CLOCK_SECONDS.toFloat()).coerceIn(0f, 1f)
+        val targetFraction = ((activeBlitzSeconds ?: 0).toFloat() / blitzInitialSec.toFloat()).coerceIn(0f, 1f)
         val animatedFraction by animateFloatAsState(
             targetValue = targetFraction,
             animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),

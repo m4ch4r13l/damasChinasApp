@@ -28,7 +28,9 @@
     <string name="cd_rotate_board">Rotar tablero</string>
     <string name="cd_board_style">Cambiar estilo del tablero</string>
     <string name="cd_end_match">Rendirse o finalizar partida</string>
-    <string name="cd_room_chat">Abrir chat de la partida</string>
+    <string name="cd_room_chat">Abrir chat e historial de la partida</string>
+    <string name="cd_arcane_history">Abrir historial de poderes arcanos</string>
+    <string name="cd_share_board">Compartir captura del tablero</string>
     <string name="notif_channel_room_alerts">Alertas de sala online</string>
     <string name="update_dialog_title">Nueva actualización disponible</string>
     <string name="update_dialog_notes_label">NOVEDADES</string>

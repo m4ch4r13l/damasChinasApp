@@ -21,7 +21,7 @@ enum class GameMode(
     BLITZ(
         wireValue = "blitz",
         titleEs = "Relámpago (Blitz)",
-        shortDescriptionEs = "Reloj global de 20s por jugador · +5s por salto hacia tu meta."
+        shortDescriptionEs = "Reloj global de 10s, 20s o 30s · +5s por salto hacia tu meta."
     );
 
     companion object {
@@ -209,7 +209,13 @@ data class ArcanePowerEvent(
     val summary: String,
     val focusCoords: List<HexCoord> = emptyList(),
     val isPickup: Boolean = false
-)
+) {
+    fun toChatHistoryText(): String = when {
+        isPickup -> "🔮 $summary"
+        blockedByShield -> "🛡️ $summary"
+        else -> "✨ $summary"
+    }
+}
 
 data class ArcaneMatchState(
     val runeEntries: List<ArcaneRune> = emptyList(),
