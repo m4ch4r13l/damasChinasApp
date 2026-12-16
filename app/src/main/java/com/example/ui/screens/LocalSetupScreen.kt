@@ -35,11 +35,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.game.BoardColorConfig
 import com.example.game.ColorAxis
 import com.example.game.CpuDifficulty
@@ -97,7 +96,9 @@ fun LocalSetupScreen(
     }.toMap()
 
     Box(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .background(ui.bgApp),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
@@ -134,8 +135,8 @@ fun LocalSetupScreen(
                 ArtisanalPanel(contentPadding = 16.dp) {
                     Text(
                         text = "Jugadores en la mesa",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = ui.textPrimary
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(
@@ -150,16 +151,10 @@ fun LocalSetupScreen(
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .clip(shape)
-                                    .background(
-                                        brush = if (selected) {
-                                            Brush.horizontalGradient(listOf(ui.accentBright, ui.accent))
-                                        } else {
-                                            Brush.horizontalGradient(listOf(ui.bgCardDeep, ui.bgCardDeep))
-                                        }
-                                    )
+                                    .background(if (selected) ui.accent else ui.bgCardDeep)
                                     .border(
                                         width = 1.dp,
-                                        color = if (selected) ui.accentBright else ui.accent.copy(alpha = 0.25f),
+                                        color = if (selected) ui.accent else ui.borderSubtle,
                                         shape = shape
                                     )
                                     .clickable { onSelectPlayerCount(count) }
@@ -169,7 +164,7 @@ fun LocalSetupScreen(
                                 Text(
                                     text = "$count",
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = if (selected) ui.onAccent else MaterialTheme.colorScheme.onSurface
+                                    color = if (selected) ui.onAccent else ui.textPrimary
                                 )
                             }
                         }
@@ -177,7 +172,7 @@ fun LocalSetupScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
                     BrassRuleDivider()
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -185,63 +180,89 @@ fun LocalSetupScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(11.dp))
-                                .background(ui.accent.copy(alpha = 0.14f))
-                                .border(1.dp, ui.accent.copy(alpha = 0.35f), RoundedCornerShape(11.dp)),
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(ui.bgCardDeep)
+                                .border(1.dp, ui.borderSubtle, RoundedCornerShape(12.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.SmartToy,
                                 contentDescription = null,
-                                tint = ui.accentBright,
+                                tint = ui.accent,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.width(10.dp))
+                        Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Rivales CPU",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = ui.textPrimary
                             )
                             Text(
                                 text = if (botCount == 0) "Todos pasan el celular"
                                 else "$humanCount humano(s) · $botCount CPU",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = ui.textSecondary
                             )
                         }
-                        IconButton(
-                            onClick = { onSelectBotCount(botCount - 1) },
-                            enabled = botCount > 0,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("local_bot_minus")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(
-                                Icons.Rounded.Remove,
-                                contentDescription = "Menos bots",
-                                tint = MaterialTheme.colorScheme.onSurface
+                            IconButton(
+                                onClick = { onSelectBotCount(botCount - 1) },
+                                enabled = botCount > 0,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("local_bot_minus")
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(ui.bgCardDeep)
+                                        .border(1.dp, ui.borderSubtle, RoundedCornerShape(10.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Remove,
+                                        contentDescription = "Menos bots",
+                                        tint = if (botCount > 0) ui.textPrimary else ui.textMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "$botCount",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = ui.accent,
+                                modifier = Modifier.widthIn(min = 20.dp)
                             )
-                        }
-                        Text(
-                            text = "$botCount",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = ui.accentBright
-                        )
-                        IconButton(
-                            onClick = { onSelectBotCount(botCount + 1) },
-                            enabled = botCount < playerCount - 1,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("local_bot_plus")
-                        ) {
-                            Icon(
-                                Icons.Rounded.Add,
-                                contentDescription = "Más bots",
-                                tint = MaterialTheme.colorScheme.onSurface
-                            )
+                            IconButton(
+                                onClick = { onSelectBotCount(botCount + 1) },
+                                enabled = botCount < playerCount - 1,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("local_bot_plus")
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(ui.bgCardDeep)
+                                        .border(1.dp, ui.borderSubtle, RoundedCornerShape(10.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Add,
+                                        contentDescription = "Más bots",
+                                        tint = if (botCount < playerCount - 1) ui.textPrimary else ui.textMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -250,7 +271,7 @@ fun LocalSetupScreen(
                         Text(
                             text = "Dificultad CPU · ${cpuDifficulty.descriptionEs}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = ui.textSecondary
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(
@@ -263,18 +284,12 @@ fun LocalSetupScreen(
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .heightIn(min = 44.dp)
+                                        .heightIn(min = 48.dp)
                                         .clip(shape)
-                                        .background(
-                                            brush = if (selected) {
-                                                Brush.horizontalGradient(listOf(ui.accentBright, ui.accent))
-                                            } else {
-                                                Brush.horizontalGradient(listOf(ui.bgCardDeep, ui.bgCardDeep))
-                                            }
-                                        )
+                                        .background(if (selected) ui.accent else ui.bgCardDeep)
                                         .border(
                                             width = 1.dp,
-                                            color = if (selected) ui.accentBright else ui.accent.copy(alpha = 0.25f),
+                                            color = if (selected) ui.accent else ui.borderSubtle,
                                             shape = shape
                                         )
                                         .clickable { onSelectCpuDifficulty(diff) }
@@ -284,7 +299,7 @@ fun LocalSetupScreen(
                                     Text(
                                         text = diff.labelEs,
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = if (selected) ui.onAccent else MaterialTheme.colorScheme.onSurface
+                                        color = if (selected) ui.onAccent else ui.textPrimary
                                     )
                                 }
                             }
@@ -303,13 +318,16 @@ fun LocalSetupScreen(
                     onSelectCorner = onSelectCorner
                 )
 
-                ArtisanalPanel(contentPadding = 14.dp) {
+                ArtisanalPanel(contentPadding = 16.dp) {
                     Text(
                         text = "ORDEN DE TURNOS",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp
+                        ),
                         color = ui.accent
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         orderedCorners.forEachIndexed { index, corner ->
                             val label = seatLabels[corner].orEmpty()
@@ -319,27 +337,29 @@ fun LocalSetupScreen(
                             ) {
                                 Text(
                                     text = "${index + 1}.",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = ui.accentBright,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = ui.accent,
                                     modifier = Modifier.width(22.dp)
                                 )
                                 MarbleDot(corner = corner, size = 18.dp)
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
                                     text = label,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = ui.textPrimary,
                                     modifier = Modifier.weight(1f)
                                 )
                                 Text(
                                     text = corner.labelEs,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = ui.textSecondary
                                 )
                             }
                         }
                     }
                 }
+
+                Spacer(modifier = Modifier.height(4.dp))
             }
 
             Button(
@@ -349,6 +369,7 @@ fun LocalSetupScreen(
                     containerColor = ui.accent,
                     contentColor = ui.onAccent
                 ),
+                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp, vertical = 14.dp)

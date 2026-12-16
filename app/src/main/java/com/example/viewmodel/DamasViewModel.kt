@@ -58,6 +58,8 @@ import kotlinx.coroutines.withContext
 
 enum class AppScreen {
     HOME,
+    APPEARANCE,
+    PROFILE,
     ONLINE_CLOUD,
     LOCAL_SETUP,
     WIFI_LOBBY,
@@ -89,16 +91,19 @@ data class DamasUiState(
     val screen: AppScreen = AppScreen.HOME,
     val sessionMode: SessionMode = SessionMode.LOCAL,
     val playerName: String = defaultDeviceName(),
-    val playerAvatar: PlayerAvatar = PlayerAvatar.CROWN,
-    val uiTheme: AppUiTheme = AppUiTheme.CLASSIC_GOLD,
-    val boardTheme: BoardVisualTheme = BoardVisualTheme.IMPERIAL_WALNUT,
+    val playerAvatar: PlayerAvatar = PlayerAvatar.MOON,
+    val uiTheme: AppUiTheme = AppUiTheme.OBSIDIAN_NEON,
+    val boardTheme: BoardVisualTheme = BoardVisualTheme.GALAXY,
     val pieceStyle: PieceStyle = PieceStyle.CAT_EYE,
     val cpuDifficulty: CpuDifficulty = CpuDifficulty.MEDIUM,
     val animationsEnabled: Boolean = true,
     val animationSpeed: AnimationSpeed = AnimationSpeed.NORMAL,
     val soundEnabled: Boolean = true,
     val soundVolume: Float = 0.80f,
+    val vibrationEnabled: Boolean = true,
+    val trophiesCount: Int = 7,
     val showProfileDialog: Boolean = false,
+    val showAppearanceModal: Boolean = false,
     val isCloudProfileSynced: Boolean = false,
     val showRulesDialog: Boolean = false,
     val showEasterEgg: Boolean = false,
@@ -224,7 +229,9 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
                         animationsEnabled = saved.animationsEnabled,
                         animationSpeed = saved.animationSpeed,
                         soundEnabled = saved.soundEnabled,
-                        soundVolume = saved.clampedVolume
+                        soundVolume = saved.clampedVolume,
+                        vibrationEnabled = saved.vibrationEnabled,
+                        trophiesCount = saved.trophiesCount
                     )
                 }
             }
@@ -410,6 +417,11 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(showProfileDialog = show) }
     }
 
+    fun setShowAppearanceModal(show: Boolean) {
+        soundEngine.playMenuTap()
+        _uiState.update { it.copy(showAppearanceModal = show) }
+    }
+
     fun selectAvatar(avatar: PlayerAvatar) {
         soundEngine.playMenuTap()
         _uiState.update { it.copy(playerAvatar = avatar) }
@@ -498,6 +510,24 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setVibrationEnabled(enabled: Boolean) {
+        soundEngine.playMenuTap()
+        _uiState.update { it.copy(vibrationEnabled = enabled) }
+        viewModelScope.launch {
+            prefsStore.saveVibrationEnabled(enabled)
+        }
+    }
+
+    fun openAppearance() {
+        soundEngine.playMenuTap()
+        _uiState.update { it.copy(screen = AppScreen.APPEARANCE, banner = null) }
+    }
+
+    fun openProfile() {
+        soundEngine.playMenuTap()
+        _uiState.update { it.copy(screen = AppScreen.PROFILE, banner = null) }
+    }
+
     fun setShowRules(show: Boolean) {
         soundEngine.playMenuTap()
         _uiState.update { it.copy(showRulesDialog = show) }
@@ -519,13 +549,20 @@ class DamasViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun openLocalSetup() {
+    fun openLocalSetup(vsCpu: Boolean? = null) {
         soundEngine.playMenuTap()
         teardownNetworkSessions()
-        _uiState.update {
-            it.copy(
+        _uiState.update { state ->
+            val maxBots = (state.localColorConfig.playerCount - 1).coerceAtLeast(1)
+            val presetBots = when (vsCpu) {
+                true -> state.localBotCount.coerceIn(1, maxBots)
+                false -> 0
+                null -> state.localBotCount.coerceIn(0, maxBots)
+            }
+            state.copy(
                 screen = AppScreen.LOCAL_SETUP,
                 sessionMode = SessionMode.LOCAL,
+                localBotCount = presetBots,
                 banner = null
             )
         }

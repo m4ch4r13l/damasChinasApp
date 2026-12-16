@@ -37,11 +37,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -64,8 +64,8 @@ fun OnlineLobbyModeBar(
         modifier = modifier
             .fillMaxWidth()
             .clip(containerShape)
-            .background(ui.bgCardDeep)
-            .border(1.dp, ui.accent.copy(alpha = 0.28f), containerShape)
+            .background(ui.bgCardBottom)
+            .border(1.dp, ui.borderSubtle, containerShape)
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -113,13 +113,7 @@ private fun LobbyTabPill(
         modifier = modifier
             .heightIn(min = 48.dp)
             .clip(shape)
-            .background(
-                brush = if (selected) {
-                    Brush.horizontalGradient(listOf(ui.accentBright, ui.accent))
-                } else {
-                    Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
-                }
-            )
+            .background(if (selected) ui.accent else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
@@ -131,7 +125,7 @@ private fun LobbyTabPill(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (selected) ui.onAccent else ui.accent,
+                tint = if (selected) ui.onAccent else ui.textSecondary,
                 modifier = Modifier.size(16.dp)
             )
             Text(
@@ -139,7 +133,7 @@ private fun LobbyTabPill(
                 style = MaterialTheme.typography.labelLarge.copy(
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                 ),
-                color = if (selected) ui.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (selected) ui.onAccent else ui.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -162,33 +156,31 @@ fun RoomVisibilityToggleCard(
 ) {
     val ui = DamasTheme.palette
     ArtisanalPanel(
-        highlighted = isPublic,
-        contentPadding = 14.dp,
+        highlighted = false,
+        contentPadding = 16.dp,
         modifier = modifier
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (isPublic) ui.statusSuccess.copy(alpha = 0.20f) else ui.accent.copy(alpha = 0.16f)
-                    )
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ui.bgCardDeep)
                     .border(
                         width = 1.dp,
-                        color = if (isPublic) ui.statusSuccess.copy(alpha = 0.65f) else ui.accent.copy(alpha = 0.45f),
-                        shape = CircleShape
+                        color = ui.borderSubtle,
+                        shape = RoundedCornerShape(12.dp)
                     ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = if (isPublic) Icons.Rounded.Public else Icons.Rounded.Lock,
                     contentDescription = null,
-                    tint = if (isPublic) ui.statusSuccess else ui.accentBright,
+                    tint = if (isPublic) ui.statusSuccess else ui.accent,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -196,7 +188,7 @@ fun RoomVisibilityToggleCard(
                 Text(
                     text = if (isPublic) "Sala Pública" else "Sala Privada",
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = if (isPublic) ui.statusSuccess else MaterialTheme.colorScheme.onSurface
+                    color = if (isPublic) ui.statusSuccess else ui.textPrimary
                 )
                 Text(
                     text = if (isPublic) {
@@ -205,13 +197,13 @@ fun RoomVisibilityToggleCard(
                         "Solo pueden entrar amigos que tengan el código de 6 letras."
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = ui.textSecondary
                 )
             }
         }
 
         if (canToggle) {
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -262,7 +254,7 @@ private fun VisibilityOptionPill(
             .background(if (selected) accent else ui.bgCardDeep)
             .border(
                 width = 1.dp,
-                color = if (selected) accent else ui.accent.copy(alpha = 0.28f),
+                color = if (selected) accent else ui.borderSubtle,
                 shape = shape
             )
             .clickable(enabled = enabled, onClick = onClick)
@@ -282,7 +274,7 @@ private fun VisibilityOptionPill(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                color = if (selected) ui.onAccent else MaterialTheme.colorScheme.onSurface
+                color = if (selected) ui.onAccent else ui.textPrimary
             )
         }
     }
@@ -304,124 +296,93 @@ fun PublicRoomsBrowserSection(
 ) {
     val ui = DamasTheme.palette
     ArtisanalPanel(
-        highlighted = true,
+        highlighted = false,
         contentPadding = 16.dp,
         modifier = modifier
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Public,
-                contentDescription = null,
-                tint = ui.statusSuccess,
-                modifier = Modifier.size(20.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(ui.bgCardDeep)
+                    .border(1.dp, ui.borderSubtle, RoundedCornerShape(11.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Public,
+                    contentDescription = null,
+                    tint = ui.statusSuccess,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Salas públicas abiertas",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = ui.textPrimary
                 )
                 Text(
                     text = "Toca una mesa para unirte al instante o invita amigos con su código.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = ui.textSecondary
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
-        // Game mode filter bar: Todas | Clásico | Arcano | Relámpago
+        // Fila 1 (Modo): Todas | Clásico | Arcano | Relámpago (cero texto cortado, plano sólido)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            val modeFilters: List<Triple<GameMode?, String, ImageVector?>> = listOf(
-                Triple(null, "Todas", null),
-                Triple(GameMode.CLASSIC, "Clásico", Icons.Rounded.GridView),
-                Triple(GameMode.ARCANE, "Arcano", Icons.Rounded.AutoAwesome),
-                Triple(GameMode.BLITZ, "Relámpago", Icons.Rounded.Bolt)
+            val modeFilters: List<Triple<GameMode?, String, Float>> = listOf(
+                Triple(null, "Todas", 0.84f),
+                Triple(GameMode.CLASSIC, "Clásico", 0.96f),
+                Triple(GameMode.ARCANE, "Arcano", 0.92f),
+                Triple(GameMode.BLITZ, "Relámpago", 1.28f)
             )
-            modeFilters.forEach { (mode, label, icon) ->
+            modeFilters.forEach { (mode, label, weight) ->
                 val selected = selectedFilterGameMode == mode
-                val isArcane = mode == GameMode.ARCANE
-                val isBlitz = mode == GameMode.BLITZ
-                val shape = RoundedCornerShape(11.dp)
-                val bgBrush = when {
-                    selected && isArcane -> Brush.horizontalGradient(
-                        listOf(Color(0xFF8C52FF), Color(0xFF00B8D4))
-                    )
-                    selected && isBlitz -> Brush.horizontalGradient(
-                        listOf(BlitzGlowAmber, BlitzGlowOrange)
-                    )
-                    selected -> Brush.horizontalGradient(listOf(ui.accentBright, ui.accent))
-                    else -> Brush.horizontalGradient(listOf(ui.bgCardDeep, ui.bgCardDeep))
-                }
-                val borderColor = when {
-                    selected && isArcane -> Color(0xFF80DEEA)
-                    selected && isBlitz -> BlitzGlowAmber
-                    selected -> ui.accentBright
-                    isArcane -> Color(0xFF9E6BFF).copy(alpha = 0.45f)
-                    isBlitz -> BlitzGlowAmber.copy(alpha = 0.50f)
-                    else -> ui.accent.copy(alpha = 0.24f)
-                }
+                val shape = RoundedCornerShape(12.dp)
                 Box(
                     modifier = Modifier
-                        .weight(if (isBlitz) 1.24f else if (isArcane) 1.02f else 0.90f)
-                        .heightIn(min = 44.dp)
+                        .weight(weight)
+                        .heightIn(min = 48.dp)
                         .clip(shape)
-                        .background(bgBrush)
-                        .border(1.dp, borderColor, shape)
+                        .background(if (selected) ui.accent else ui.bgCardDeep)
+                        .border(
+                            width = 1.dp,
+                            color = if (selected) ui.accent else ui.borderSubtle,
+                            shape = shape
+                        )
                         .clickable { onSelectFilterGameMode(mode) }
                         .padding(horizontal = 4.dp)
                         .testTag("public_mode_filter_${mode?.wireValue ?: "all"}"),
                     contentAlignment = Alignment.Center
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        if (icon != null) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = when {
-                                    selected && isArcane -> Color.White
-                                    selected && isBlitz -> Color(0xFF1F1300)
-                                    selected -> ui.onAccent
-                                    isArcane -> Color(0xFFB388FF)
-                                    isBlitz -> BlitzGlowAmber
-                                    else -> ui.accent
-                                },
-                                modifier = Modifier.size(13.dp)
-                            )
-                        }
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.5.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                            ),
-                            color = when {
-                                selected && isArcane -> Color.White
-                                selected && isBlitz -> Color(0xFF1F1300)
-                                selected -> ui.onAccent
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontSize = 11.5.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = if (selected) ui.onAccent else ui.textSecondary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
 
         Spacer(modifier = Modifier.height(8.dp))
 
+        // Fila 2 (Jugadores): Todas | 2 J | 3 J | 4 J | 6 J
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -435,16 +396,16 @@ fun PublicRoomsBrowserSection(
             )
             filters.forEach { (count, label) ->
                 val selected = selectedFilterPlayers == count
-                val shape = RoundedCornerShape(10.dp)
+                val shape = RoundedCornerShape(12.dp)
                 Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 40.dp)
+                        .weight(if (count == null) 1.2f else 0.95f)
+                        .heightIn(min = 48.dp)
                         .clip(shape)
                         .background(if (selected) ui.accent else ui.bgCardDeep)
                         .border(
                             width = 1.dp,
-                            color = if (selected) ui.accentBright else ui.accent.copy(alpha = 0.24f),
+                            color = if (selected) ui.accent else ui.borderSubtle,
                             shape = shape
                         )
                         .clickable { onSelectFilterPlayers(count) }
@@ -454,16 +415,18 @@ fun PublicRoomsBrowserSection(
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelMedium.copy(
+                            fontSize = 11.5.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                         ),
-                        color = if (selected) ui.onAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
+                        color = if (selected) ui.onAccent else ui.textSecondary,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
         when (publicRoomsState) {
             is OnlineListUiState.Loading -> {
@@ -477,13 +440,13 @@ fun PublicRoomsBrowserSection(
                     CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 2.dp,
-                        color = ui.accentBright
+                        color = ui.accent
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = "Buscando salas públicas...",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = ui.textSecondary
                     )
                 }
             }
@@ -518,31 +481,33 @@ fun PublicRoomsBrowserSection(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .background(ui.bgCardDeep)
-                            .border(1.dp, ui.accent.copy(alpha = 0.20f), RoundedCornerShape(14.dp))
-                            .padding(16.dp),
+                            .border(1.dp, ui.borderSubtle, RoundedCornerShape(16.dp))
+                            .padding(horizontal = 16.dp, vertical = 20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
                             text = emptyLabel,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = ui.textSecondary,
+                            textAlign = TextAlign.Center
                         )
                         Button(
                             onClick = onCreatePublicRoomShortcut,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = ui.statusSuccess,
-                                contentColor = ui.onAccent
+                                contentColor = Color(0xFF041C11)
                             ),
+                            elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
                             modifier = Modifier
                                 .height(48.dp)
                                 .testTag("create_public_room_shortcut_button")
                         ) {
                             Icon(Icons.Rounded.Public, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "Crear sala pública",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
@@ -586,7 +551,6 @@ private fun PublicRoomCardItem(
         ?.ifBlank { "Anfitrión" }
         ?: "Anfitrión"
     val shape = RoundedCornerShape(14.dp)
-    val isArcane = room.parsedGameMode == GameMode.ARCANE
     val isBlitz = room.parsedGameMode == GameMode.BLITZ
 
     Row(
@@ -595,13 +559,8 @@ private fun PublicRoomCardItem(
             .clip(shape)
             .background(ui.bgCardDeep)
             .border(
-                width = if (isArcane || isBlitz) 1.3.dp else 1.dp,
-                color = when {
-                    isArcane -> Color(0xFF9E6BFF).copy(alpha = 0.68f)
-                    isBlitz -> BlitzGlowAmber.copy(alpha = 0.74f)
-                    isMember -> ui.accent.copy(alpha = 0.55f)
-                    else -> ui.statusSuccess.copy(alpha = 0.35f)
-                },
+                width = 1.dp,
+                color = ui.borderSubtle,
                 shape = shape
             )
             .padding(12.dp),
@@ -610,7 +569,7 @@ private fun PublicRoomCardItem(
     ) {
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -619,7 +578,7 @@ private fun PublicRoomCardItem(
                 Text(
                     text = "Mesa de $hostName",
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = ui.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
@@ -628,7 +587,7 @@ private fun PublicRoomCardItem(
                     modifier = Modifier
                         .size(7.dp)
                         .clip(CircleShape)
-                        .background(if (hostOnline) ui.statusSuccess else ui.textSecondary.copy(alpha = 0.6f))
+                        .background(if (hostOnline) ui.statusSuccess else ui.textMuted)
                 )
             }
 
@@ -639,7 +598,7 @@ private fun PublicRoomCardItem(
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = ui.bgCardElevated,
-                    border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.32f))
+                    border = BorderStroke(1.dp, ui.borderSubtle)
                 ) {
                     Text(
                         text = room.roomCode,
@@ -647,14 +606,14 @@ private fun PublicRoomCardItem(
                             letterSpacing = 1.2.sp,
                             fontWeight = FontWeight.Bold
                         ),
-                        color = ui.accentBright,
+                        color = ui.accent,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
 
                 Text(
                     text = "${room.totalPlayerCount}/${room.maxPlayers} jug.",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = ui.statusSuccess
                 )
 
@@ -707,8 +666,9 @@ private fun PublicRoomCardItem(
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = if (isMember) ui.accent else ui.statusSuccess,
-                contentColor = ui.onAccent
+                contentColor = if (isMember) ui.onAccent else Color(0xFF041C11)
             ),
+            elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
             modifier = Modifier
                 .height(48.dp)
                 .testTag("join_public_room_${room.roomCode}")

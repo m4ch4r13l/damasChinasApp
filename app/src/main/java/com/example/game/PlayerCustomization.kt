@@ -41,15 +41,16 @@ enum class AppUiTheme(
     val labelEs: String,
     val subtitleEs: String
 ) {
-    CLASSIC_GOLD("classic_gold", "Café Dorado", "Clásico · Espresso y oro cálido"),
-    ROYAL_NAVY("royal_navy", "Medianoche Azul", "Royal Navy · Hielo y plata"),
-    FOREST_EMERALD("forest_emerald", "Esmeralda Nocturno", "Forest · Bosque y menta"),
-    VELVET_ROSE("velvet_rose", "Rosa Terciopelo", "Velvet Rose · Ciruela y oro rosa"),
-    OBSIDIAN_NEON("obsidian_neon", "Obsidiana Neón", "Cyber Dark · Violeta y cian");
+    OBSIDIAN_NEON("obsidian_neon", "Obsidiana Neón", "Obsidiana · Morado y cian"),
+    CLASSIC_GOLD("classic_gold", "Madera Clásica", "Nogal oscuro y ámbar cálido"),
+    FOREST_EMERALD("forest_emerald", "Esmeralda", "Bosque profundo y menta"),
+    ROYAL_NAVY("royal_navy", "Azul Real", "Medianoche y celeste"),
+    VELVET_ROSE("velvet_rose", "Rosa Terciopelo", "Ciruela mate y rosa coral"),
+    LIGHT_MINIMAL("light_minimal", "Claro Minimal", "Superficie clara y violeta");
 
     companion object {
         fun fromWire(raw: String?): AppUiTheme =
-            entries.firstOrNull { it.wireValue == raw || it.name == raw } ?: CLASSIC_GOLD
+            entries.firstOrNull { it.wireValue == raw || it.name == raw } ?: OBSIDIAN_NEON
     }
 }
 
@@ -114,15 +115,17 @@ enum class PlayerAvatar(
 
 data class UserPreferences(
     val playerName: String = "",
-    val avatarId: String = PlayerAvatar.CROWN.id,
-    val uiThemeName: String = AppUiTheme.CLASSIC_GOLD.wireValue,
-    val boardThemeName: String = "IMPERIAL_WALNUT",
+    val avatarId: String = PlayerAvatar.MOON.id,
+    val uiThemeName: String = AppUiTheme.OBSIDIAN_NEON.wireValue,
+    val boardThemeName: String = "GALAXY",
     val pieceStyleName: String = PieceStyle.CAT_EYE.wireValue,
     val cpuDifficultyName: String = CpuDifficulty.MEDIUM.wireValue,
     val animationsEnabled: Boolean = true,
     val animationSpeedName: String = AnimationSpeed.NORMAL.wireValue,
     val soundEnabled: Boolean = true,
-    val soundVolume: Float = 0.80f
+    val soundVolume: Float = 0.80f,
+    val vibrationEnabled: Boolean = true,
+    val trophiesCount: Int = 7
 ) {
     val avatar: PlayerAvatar
         get() = PlayerAvatar.fromId(avatarId)

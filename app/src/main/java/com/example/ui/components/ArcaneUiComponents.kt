@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -67,8 +68,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.example.game.ArcaneMatchState
 import com.example.game.ArcanePower
@@ -115,50 +118,32 @@ fun GameModeSelectorCard(
     modifier: Modifier = Modifier
 ) {
     val ui = DamasTheme.palette
-    val pulse = rememberInfiniteTransition(label = "mode_selector_pulse")
-    val glowAlpha by pulse.animateFloat(
-        initialValue = 0.48f,
-        targetValue = 0.94f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "mode_glow"
-    )
-
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
             text = "Modo de juego",
-            style = MaterialTheme.typography.labelLarge,
-            color = ui.accentBright
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.01).em
+            ),
+            color = ui.textPrimary
         )
-        // Top row: Clásico & Batalla Arcano
+        // 3 uniform symmetric flat cards in a single horizontal row
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            listOf(GameMode.CLASSIC, GameMode.ARCANE).forEach { mode ->
+            listOf(GameMode.CLASSIC, GameMode.ARCANE, GameMode.BLITZ).forEach { mode ->
                 GameModeOptionTile(
                     mode = mode,
                     selected = mode == selectedMode,
-                    glowAlpha = glowAlpha,
                     onClick = { onSelectMode(mode) },
                     modifier = Modifier.weight(1f)
                 )
             }
         }
-        // Featured full-width row: Relámpago (Blitz)
-        GameModeOptionTile(
-            mode = GameMode.BLITZ,
-            selected = selectedMode == GameMode.BLITZ,
-            glowAlpha = glowAlpha,
-            onClick = { onSelectMode(GameMode.BLITZ) },
-            isFullWidth = true,
-            modifier = Modifier.fillMaxWidth()
-        )
     }
 }
 
@@ -166,140 +151,91 @@ fun GameModeSelectorCard(
 private fun GameModeOptionTile(
     mode: GameMode,
     selected: Boolean,
-    glowAlpha: Float,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    isFullWidth: Boolean = false
+    modifier: Modifier = Modifier
 ) {
     val ui = DamasTheme.palette
-    val isArcane = mode == GameMode.ARCANE
-    val isBlitz = mode == GameMode.BLITZ
-    val cardShape = RoundedCornerShape(16.dp)
-
-    val borderColor = when {
-        selected && isArcane -> ArcaneGlowViolet.copy(alpha = glowAlpha)
-        selected && isBlitz -> BlitzGlowAmber.copy(alpha = glowAlpha)
-        selected -> ui.accentBright
-        isArcane -> ArcaneGlowViolet.copy(alpha = 0.34f)
-        isBlitz -> BlitzGlowAmber.copy(alpha = 0.36f)
-        else -> ui.accent.copy(alpha = 0.24f)
-    }
-    val bgBrush = when {
-        selected && isArcane -> Brush.verticalGradient(
-            listOf(
-                ArcaneGlowViolet.copy(alpha = 0.24f),
-                ArcaneGlowCyan.copy(alpha = 0.14f),
-                ui.bgCardDeep
-            )
-        )
-        selected && isBlitz -> Brush.horizontalGradient(
-            listOf(
-                BlitzGlowAmber.copy(alpha = 0.24f),
-                BlitzGlowOrange.copy(alpha = 0.15f),
-                ui.bgCardDeep
-            )
-        )
-        selected -> Brush.verticalGradient(
-            listOf(ui.accent.copy(alpha = 0.24f), ui.bgCardDeep)
-        )
-        else -> Brush.verticalGradient(
-            listOf(ui.bgCardTop.copy(alpha = 0.72f), ui.bgCardDeep.copy(alpha = 0.94f))
-        )
-    }
-    val iconTint = when {
-        isArcane -> ArcaneGlowViolet
-        isBlitz -> BlitzGlowAmber
-        else -> ui.accentBright
-    }
+    val cardShape = RoundedCornerShape(18.dp)
     val iconVector = when (mode) {
         GameMode.CLASSIC -> Icons.Rounded.GridView
         GameMode.ARCANE -> Icons.Rounded.AutoAwesome
         GameMode.BLITZ -> Icons.Rounded.Bolt
     }
+    val modeTitle = when (mode) {
+        GameMode.CLASSIC -> "Clásico"
+        GameMode.ARCANE -> "Batalla\nArcano"
+        GameMode.BLITZ -> "Relámpago"
+    }
+    val modeMeta = when (mode) {
+        GameMode.CLASSIC -> "Tradicional"
+        GameMode.ARCANE -> "Poderes"
+        GameMode.BLITZ -> "10·20·30s · +5s"
+    }
+    val iconTint = when {
+        selected -> ui.onAccent
+        mode == GameMode.ARCANE -> ui.accent
+        mode == GameMode.BLITZ -> ui.accentSecondary
+        else -> ui.textPrimary
+    }
 
     Column(
         modifier = modifier
+            .height(114.dp)
             .clip(cardShape)
-            .background(bgBrush)
-            .border(if (selected) 1.6.dp else 1.dp, borderColor, cardShape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 10.dp)
-            .testTag("game_mode_option_${mode.wireValue}"),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .background(iconTint.copy(alpha = if (selected) 0.28f else 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = iconVector,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-            Text(
-                text = mode.titleEs,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = when {
-                    selected && (isArcane || isBlitz) -> Color.White
-                    selected -> ui.accentBright
-                    else -> ui.textPrimary
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
+            .background(if (selected) ui.accent else ui.bgCardBottom)
+            .border(
+                width = 1.dp,
+                color = if (selected) ui.accent else ui.borderSubtle,
+                shape = cardShape
             )
-            if (isBlitz && isFullWidth) {
-                Spacer(modifier = Modifier.weight(1f))
-                Surface(
-                    shape = CircleShape,
-                    color = BlitzGlowAmber.copy(alpha = if (selected) 0.24f else 0.14f),
-                    border = BorderStroke(1.dp, BlitzGlowAmber.copy(alpha = 0.65f))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Timer,
-                            contentDescription = null,
-                            tint = BlitzGlowAmber,
-                            modifier = Modifier.size(11.dp)
-                        )
-                        Text(
-                            text = "10·20·30s · +5s",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = Color(0xFFFFF3CD)
-                        )
-                    }
-                }
-            }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 10.dp)
+            .testTag("game_mode_option_${mode.wireValue}"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (selected) ui.onAccent.copy(alpha = 0.16f) else ui.bgCardDeep),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = iconVector,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(18.dp)
+            )
         }
+
         Text(
-            text = mode.shortDescriptionEs,
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp),
-            color = ui.textSecondary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
+            text = modeTitle,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontSize = 12.5.sp,
+                lineHeight = 15.sp,
+                fontWeight = FontWeight.Bold
+            ),
+            color = if (selected) ui.onAccent else ui.textPrimary,
+            textAlign = TextAlign.Center,
+            maxLines = 2
+        )
+
+        Text(
+            text = modeMeta,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Medium
+            ),
+            color = if (selected) ui.onAccent.copy(alpha = 0.85f) else ui.textSecondary,
+            textAlign = TextAlign.Center,
+            maxLines = 1
         )
     }
 }
 
 /**
- * Reusable mode badge pill shown on public room cards, waiting rooms, and top game bar.
+ * Reusable flat mode badge pill shown on public room cards, waiting rooms, and top game bar.
  */
 @Composable
 fun GameModeBadgePill(
@@ -311,20 +247,15 @@ fun GameModeBadgePill(
     val ui = DamasTheme.palette
     val isArcane = gameMode == GameMode.ARCANE
     val isBlitz = gameMode == GameMode.BLITZ
-    val tint = when {
-        isArcane -> ArcaneGlowViolet
-        isBlitz -> BlitzGlowAmber
-        else -> ui.textSecondary
-    }
     val bgColor = when {
-        isArcane -> ArcaneGlowViolet.copy(alpha = 0.18f)
-        isBlitz -> BlitzGlowAmber.copy(alpha = 0.18f)
-        else -> ui.bgCardTop.copy(alpha = 0.72f)
+        isArcane -> ui.accent
+        isBlitz -> ui.accentSecondary
+        else -> ui.bgCardDeep
     }
-    val borderColor = when {
-        isArcane -> ArcaneGlowCyan.copy(alpha = 0.72f)
-        isBlitz -> BlitzGlowAmber.copy(alpha = 0.84f)
-        else -> ui.accent.copy(alpha = 0.28f)
+    val fgColor = when {
+        isArcane -> ui.onAccent
+        isBlitz -> Color.White
+        else -> ui.textSecondary
     }
     val icon = when (gameMode) {
         GameMode.CLASSIC -> Icons.Rounded.GridView
@@ -341,13 +272,13 @@ fun GameModeBadgePill(
     Surface(
         shape = CircleShape,
         color = bgColor,
-        border = BorderStroke(if (isArcane || isBlitz) 1.2.dp else 1.dp, borderColor),
+        border = if (!isArcane && !isBlitz) BorderStroke(1.dp, ui.borderSubtle) else null,
         modifier = modifier.testTag("game_mode_badge_${gameMode.wireValue}")
     ) {
         Row(
             modifier = Modifier.padding(
-                horizontal = if (compact) 7.dp else 9.dp,
-                vertical = if (compact) 2.5.dp else 4.dp
+                horizontal = if (compact) 8.dp else 10.dp,
+                vertical = if (compact) 3.dp else 4.dp
             ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -355,20 +286,16 @@ fun GameModeBadgePill(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = tint,
+                tint = fgColor,
                 modifier = Modifier.size(if (compact) 11.dp else 13.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = if (compact) 10.sp else 11.sp,
+                    fontSize = if (compact) 10.5.sp else 11.5.sp,
                     fontWeight = FontWeight.Bold
                 ),
-                color = when {
-                    isArcane -> Color(0xFFF3E8FF)
-                    isBlitz -> Color(0xFFFFF3CD)
-                    else -> ui.textPrimary
-                },
+                color = fgColor,
                 maxLines = 1
             )
         }
@@ -1012,11 +939,9 @@ fun BlitzClockDurationSelectorCard(
         Triple(30, "30s", "Táctico")
     )
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("blitz_duration_selector_card"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ArtisanalPanel(
+        modifier = modifier.testTag("blitz_duration_selector_card"),
+        contentPadding = 16.dp
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1025,43 +950,30 @@ fun BlitzClockDurationSelectorCard(
             Icon(
                 imageVector = Icons.Rounded.Bolt,
                 contentDescription = null,
-                tint = BlitzGlowAmber,
+                tint = ui.accentSecondary,
                 modifier = Modifier.size(16.dp)
             )
             Text(
                 text = "Reloj inicial Relámpago",
-                style = MaterialTheme.typography.labelLarge,
-                color = BlitzGlowAmber
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = ui.textPrimary
             )
         }
+        Spacer(modifier = Modifier.height(10.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             options.forEach { (seconds, label, subtitle) ->
                 val selected = normalizedSelected == seconds
-                val cardShape = RoundedCornerShape(15.dp)
-                val borderColor = if (selected) BlitzGlowAmber else BlitzGlowAmber.copy(alpha = 0.30f)
-                val bgBrush = if (selected) {
-                    Brush.verticalGradient(
-                        listOf(
-                            BlitzGlowAmber.copy(alpha = 0.26f),
-                            BlitzGlowOrange.copy(alpha = 0.14f),
-                            ui.bgCardDeep
-                        )
-                    )
-                } else {
-                    Brush.verticalGradient(
-                        listOf(ui.bgCardTop.copy(alpha = 0.72f), ui.bgCardDeep.copy(alpha = 0.94f))
-                    )
-                }
-
+                val cardShape = RoundedCornerShape(14.dp)
                 Column(
                     modifier = Modifier
                         .weight(1f)
+                        .heightIn(min = 56.dp)
                         .clip(cardShape)
-                        .background(bgBrush)
-                        .border(if (selected) 1.6.dp else 1.dp, borderColor, cardShape)
+                        .background(if (selected) ui.accent else ui.bgCardDeep)
+                        .border(1.dp, if (selected) ui.accent else ui.borderSubtle, cardShape)
                         .clickable(enabled = enabled) { onSelectSeconds(seconds) }
                         .padding(horizontal = 10.dp, vertical = 10.dp)
                         .testTag("blitz_duration_option_$seconds"),
@@ -1070,30 +982,27 @@ fun BlitzClockDurationSelectorCard(
                 ) {
                     Text(
                         text = label,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                        color = if (selected) Color(0xFFFFF3CD) else ui.textPrimary
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = if (selected) ui.onAccent else ui.textPrimary
                     )
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                        color = if (selected) BlitzGlowAmber else ui.textSecondary,
+                        color = if (selected) ui.onAccent.copy(alpha = 0.85f) else ui.textSecondary,
                         maxLines = 1
                     )
                 }
             }
         }
+        Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "Banco global de ${normalizedSelected}s por jugador · +5s por salto hacia tu meta (máx. +15s por turno).",
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp, lineHeight = 13.5.sp),
+            text = "Banco de ${normalizedSelected}s por jugador · +5s por salto hacia tu meta (máx. +15s).",
+            style = MaterialTheme.typography.bodySmall,
             color = ui.textSecondary
         )
     }
 }
 
-/**
- * Two-option turn timer selector ("Sin límite" vs "1 Minuto (60s)") usable in Local and Online match creation.
- * Switches seamlessly to the Blitz 10s / 20s / 30s clock selector when Relámpago (Blitz) mode is selected.
- */
 @Composable
 fun TurnTimerSelectorCard(
     selectedSeconds: Int,
@@ -1116,88 +1025,54 @@ fun TurnTimerSelectorCard(
     }
 
     val options = listOf(
-        Triple(0, "Sin límite", "Juega a tu ritmo sin reloj"),
-        Triple(60, "1 Minuto (60s)", "Salta turno si llega a 0:00")
+        Pair(0, "Sin límite"),
+        Pair(60, "1 Minuto (60s)")
     )
 
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ArtisanalPanel(
+        modifier = modifier,
+        contentPadding = 16.dp
     ) {
         Text(
             text = "Límite de tiempo por turno",
-            style = MaterialTheme.typography.labelLarge,
-            color = ui.accentBright
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+            color = ui.textPrimary
         )
+        Spacer(modifier = Modifier.height(10.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            options.forEach { (seconds, title, desc) ->
+            options.forEach { (seconds, title) ->
                 val selected = selectedSeconds == seconds
-                val isTimed = seconds > 0
-                val cardShape = RoundedCornerShape(15.dp)
-                val accentColor = if (isTimed) Color(0xFFFFB74D) else ui.accentBright
-                val borderColor = when {
-                    selected -> accentColor
-                    isTimed -> Color(0xFFFFB74D).copy(alpha = 0.28f)
-                    else -> ui.accent.copy(alpha = 0.22f)
-                }
-                val bgBrush = when {
-                    selected && isTimed -> Brush.verticalGradient(
-                        listOf(Color(0xFFFFB74D).copy(alpha = 0.20f), ui.bgCardDeep)
-                    )
-                    selected -> Brush.verticalGradient(
-                        listOf(ui.accent.copy(alpha = 0.22f), ui.bgCardDeep)
-                    )
-                    else -> Brush.verticalGradient(
-                        listOf(ui.bgCardTop.copy(alpha = 0.72f), ui.bgCardDeep.copy(alpha = 0.94f))
-                    )
-                }
-
-                Column(
+                val pillShape = RoundedCornerShape(14.dp)
+                Row(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(cardShape)
-                        .background(bgBrush)
-                        .border(if (selected) 1.5.dp else 1.dp, borderColor, cardShape)
-                        .clickable { onSelectSeconds(seconds) }
-                        .padding(horizontal = 11.dp, vertical = 9.dp)
+                        .heightIn(min = 48.dp)
+                        .clip(pillShape)
+                        .background(if (selected) ui.accent else ui.bgCardDeep)
+                        .border(1.dp, if (selected) ui.accent else ui.borderSubtle, pillShape)
+                        .clickable(enabled = enabled) { onSelectSeconds(seconds) }
+                        .padding(horizontal = 10.dp, vertical = 10.dp)
                         .testTag("turn_timer_option_$seconds"),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(accentColor.copy(alpha = if (selected) 0.26f else 0.12f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isTimed) Icons.Rounded.Timer else Icons.Rounded.AllInclusive,
-                                contentDescription = null,
-                                tint = accentColor,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = if (selected) accentColor else ui.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Icon(
+                        imageVector = if (seconds > 0) Icons.Rounded.Timer else Icons.Rounded.AllInclusive,
+                        contentDescription = null,
+                        tint = if (selected) ui.onAccent else ui.textSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = desc,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp, lineHeight = 13.5.sp),
-                        color = ui.textSecondary,
-                        maxLines = 2,
+                        text = title,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = if (selected) ui.onAccent else ui.textPrimary,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }

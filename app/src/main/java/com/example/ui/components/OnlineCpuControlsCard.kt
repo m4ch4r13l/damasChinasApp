@@ -27,8 +27,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,10 +34,6 @@ import androidx.compose.ui.unit.dp
 import com.example.game.CpuDifficulty
 import com.example.ui.theme.DamasTheme
 
-/**
- * Admin-only panel for optionally adding/removing CPU bots in an online room,
- * dynamically adapting to the room capacity and seated human players.
- */
 @Composable
 fun OnlineCpuControlsCard(
     botCount: Int,
@@ -55,7 +49,7 @@ fun OnlineCpuControlsCard(
 ) {
     val ui = DamasTheme.palette
     ArtisanalPanel(
-        highlighted = botCount > 0,
+        highlighted = false,
         contentPadding = 16.dp,
         modifier = modifier
     ) {
@@ -72,29 +66,26 @@ fun OnlineCpuControlsCard(
                 Icon(
                     imageVector = Icons.Rounded.SmartToy,
                     contentDescription = null,
-                    tint = if (botCount > 0) ui.accentBright else ui.accent.copy(alpha = 0.78f),
+                    tint = if (botCount > 0) ui.accent else ui.textSecondary,
                     modifier = Modifier.size(20.dp)
                 )
                 Text(
                     text = if (isInWaitingRoom) "CPU en la sala (Admin)" else "Agregar CPU (opcional)",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = ui.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
             Surface(
                 shape = CircleShape,
-                color = if (botCount > 0) ui.statusSuccess.copy(alpha = 0.18f) else ui.accent.copy(alpha = 0.14f),
-                border = BorderStroke(
-                    1.dp,
-                    if (botCount > 0) ui.statusSuccess.copy(alpha = 0.45f) else ui.accent.copy(alpha = 0.30f)
-                )
+                color = if (botCount > 0) ui.accent else ui.bgCardDeep,
+                border = BorderStroke(1.dp, if (botCount > 0) ui.accent else ui.borderSubtle)
             ) {
                 Text(
                     text = if (botCount == 0) "Sin CPU" else "$botCount CPU",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (botCount > 0) ui.statusSuccess else ui.accentBright,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (botCount > 0) ui.onAccent else ui.textSecondary,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
@@ -110,7 +101,7 @@ fun OnlineCpuControlsCard(
         Text(
             text = subtitle,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = ui.textSecondary
         )
 
         if (maxBotsAllowed > 0) {
@@ -127,16 +118,10 @@ fun OnlineCpuControlsCard(
                             .weight(1f)
                             .heightIn(min = 48.dp)
                             .clip(shape)
-                            .background(
-                                brush = if (selected) {
-                                    Brush.horizontalGradient(listOf(ui.accentBright, ui.accent))
-                                } else {
-                                    Brush.horizontalGradient(listOf(ui.bgCardDeep, ui.bgCardDeep))
-                                }
-                            )
+                            .background(if (selected) ui.accent else ui.bgCardDeep)
                             .border(
                                 width = 1.dp,
-                                color = if (selected) ui.accentBright else ui.accent.copy(alpha = 0.25f),
+                                color = if (selected) ui.accent else ui.borderSubtle,
                                 shape = shape
                             )
                             .clickable(enabled = enabled) { onSelectBotCount(count) }
@@ -146,7 +131,7 @@ fun OnlineCpuControlsCard(
                         Text(
                             text = "$count",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (selected) ui.onAccent else MaterialTheme.colorScheme.onSurface
+                            color = if (selected) ui.onAccent else ui.textPrimary
                         )
                     }
                 }
@@ -159,7 +144,7 @@ fun OnlineCpuControlsCard(
                 Text(
                     text = "Nivel de la CPU",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = ui.textSecondary
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(
@@ -172,15 +157,12 @@ fun OnlineCpuControlsCard(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 44.dp)
+                                .heightIn(min = 48.dp)
                                 .clip(shape)
-                                .background(
-                                    if (selected) ui.accent.copy(alpha = 0.22f)
-                                    else ui.bgCardDeep
-                                )
+                                .background(if (selected) ui.accent else ui.bgCardDeep)
                                 .border(
-                                    width = if (selected) 1.4.dp else 1.dp,
-                                    color = if (selected) ui.accentBright else ui.accent.copy(alpha = 0.22f),
+                                    width = 1.dp,
+                                    color = if (selected) ui.accent else ui.borderSubtle,
                                     shape = shape
                                 )
                                 .clickable(enabled = enabled) { onSelectCpuDifficulty(diff) }
@@ -192,7 +174,7 @@ fun OnlineCpuControlsCard(
                                 style = MaterialTheme.typography.labelLarge.copy(
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                 ),
-                                color = if (selected) ui.accentBright else MaterialTheme.colorScheme.onSurface,
+                                color = if (selected) ui.onAccent else ui.textPrimary,
                                 maxLines = 1
                             )
                         }

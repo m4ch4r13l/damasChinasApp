@@ -37,13 +37,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -51,6 +51,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.game.ColorAxis
 import com.example.game.GameMode
@@ -95,7 +96,9 @@ fun WifiLobbyScreen(
     val seatLabels = state.lobbyPlayers.associate { it.corner to it.name }
 
     Box(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .background(ui.bgApp),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
@@ -137,29 +140,23 @@ fun WifiLobbyScreen(
                         )
                     }
 
-                    ArtisanalPanel(highlighted = state.wifiServerRunning, contentPadding = 18.dp) {
+                    ArtisanalPanel(highlighted = false, contentPadding = 18.dp) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(42.dp)
+                                    .size(44.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        (if (state.wifiServerRunning) ui.statusSuccess else ui.accent).copy(alpha = 0.16f)
-                                    )
-                                    .border(
-                                        1.dp,
-                                        (if (state.wifiServerRunning) ui.statusSuccess else ui.accent).copy(alpha = 0.4f),
-                                        RoundedCornerShape(12.dp)
-                                    ),
+                                    .background(ui.bgCardDeep)
+                                    .border(1.dp, ui.borderSubtle, RoundedCornerShape(12.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.WifiTethering,
                                     contentDescription = null,
-                                    tint = if (state.wifiServerRunning) ui.statusSuccess else ui.accentBright,
+                                    tint = if (state.wifiServerRunning) ui.statusSuccess else ui.accentSecondary,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -167,25 +164,24 @@ fun WifiLobbyScreen(
                                 Text(
                                     text = if (state.wifiServerRunning) "Servidor activo"
                                     else "Servidor en tu celular",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = ui.textPrimary
                                 )
                                 Text(
                                     text = if (state.wifiServerRunning) "Visible en la red local"
                                     else "Hasta 5 jugadores por Wi-Fi o Hotspot",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = ui.textSecondary
                                 )
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(14.dp))
-
                         if (state.wifiServerRunning) {
+                            Spacer(modifier = Modifier.height(14.dp))
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = ui.bgCardDeep,
-                                border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.35f))
+                                border = BorderStroke(1.dp, ui.borderSubtle)
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -196,14 +192,17 @@ fun WifiLobbyScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = "DIRECCIÓN IP Y PUERTO",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = ui.accent
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = 0.8.sp
+                                            ),
+                                            color = ui.accentSecondary
                                         )
                                         Spacer(modifier = Modifier.height(2.dp))
                                         Text(
                                             text = "${state.wifiServerIp} : ${state.wifiServerPort}",
                                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = ui.accentBright
+                                            color = ui.textPrimary
                                         )
                                     }
                                     IconButton(
@@ -217,7 +216,7 @@ fun WifiLobbyScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.ContentCopy,
                                             contentDescription = stringResource(R.string.cd_copy_ip),
-                                            tint = ui.accentBright
+                                            tint = ui.accentSecondary
                                         )
                                     }
                                 }
@@ -228,7 +227,8 @@ fun WifiLobbyScreen(
                             OutlinedButton(
                                 onClick = onStopServer,
                                 shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.45f)),
+                                border = BorderStroke(1.dp, ui.borderSubtle),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = ui.textPrimary),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
@@ -237,26 +237,6 @@ fun WifiLobbyScreen(
                                 Icon(Icons.Rounded.StopCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("Detener servidor", style = MaterialTheme.typography.titleSmall)
-                            }
-                        } else {
-                            Button(
-                                onClick = onStartServer,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = ui.accent,
-                                    contentColor = ui.onAccent
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(52.dp)
-                                    .testTag("start_wifi_server_button")
-                            ) {
-                                Icon(Icons.Rounded.Hub, contentDescription = null)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = stringResource(R.string.btn_host_wifi),
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                                )
                             }
                         }
                     }
@@ -300,12 +280,12 @@ fun WifiLobbyScreen(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(20.dp),
                                     strokeWidth = 2.5.dp,
-                                    color = ui.accentBright
+                                    color = ui.accent
                                 )
                                 Text(
                                     text = "Conectado. Esperando al anfitrión...",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color = ui.textPrimary,
                                     modifier = Modifier.weight(1f)
                                 )
                                 GameModeBadgePill(
@@ -323,8 +303,8 @@ fun WifiLobbyScreen(
                             ) {
                                 Text(
                                     text = "Salas cercanas",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = ui.textPrimary,
                                     modifier = Modifier.weight(1f)
                                 )
                                 IconButton(
@@ -336,7 +316,7 @@ fun WifiLobbyScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.Refresh,
                                         contentDescription = "Buscar salas",
-                                        tint = ui.accentBright
+                                        tint = ui.accentSecondary
                                     )
                                 }
                             }
@@ -345,7 +325,7 @@ fun WifiLobbyScreen(
                                 Text(
                                     text = "Buscando servidores en tu Wi-Fi... Si usas Hotspot, escribe la IP abajo.",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = ui.textSecondary
                                 )
                             } else {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -356,7 +336,7 @@ fun WifiLobbyScreen(
                                                 .fillMaxWidth()
                                                 .clip(shape)
                                                 .background(ui.bgCardDeep)
-                                                .border(1.dp, ui.accent.copy(alpha = 0.25f), shape)
+                                                .border(1.dp, ui.borderSubtle, shape)
                                                 .clickable(enabled = !state.wifiConnecting) {
                                                     onConnectToRoom(room.hostAddress, room.port)
                                                 }
@@ -367,25 +347,25 @@ fun WifiLobbyScreen(
                                             Icon(
                                                 imageVector = Icons.Rounded.Wifi,
                                                 contentDescription = null,
-                                                tint = ui.accentBright
+                                                tint = ui.accentSecondary
                                             )
                                             Spacer(modifier = Modifier.width(12.dp))
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
                                                     text = "Mesa de ${room.serviceName}",
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    color = MaterialTheme.colorScheme.onSurface
+                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = ui.textPrimary
                                                 )
                                                 Text(
                                                     text = "${room.hostAddress}:${room.port}",
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    color = ui.textSecondary
                                                 )
                                             }
                                             Text(
                                                 text = "Unirse",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = ui.accentBright
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                color = ui.accent
                                             )
                                         }
                                     }
@@ -396,10 +376,21 @@ fun WifiLobbyScreen(
                         ArtisanalPanel(contentPadding = 16.dp) {
                             Text(
                                 text = "Conexión directa por IP",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = ui.textPrimary
                             )
                             Spacer(modifier = Modifier.height(10.dp))
+                            val textFieldColors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = ui.accent,
+                                unfocusedBorderColor = ui.borderSubtle,
+                                focusedContainerColor = ui.bgCardDeep,
+                                unfocusedContainerColor = ui.bgCardDeep,
+                                focusedTextColor = ui.textPrimary,
+                                unfocusedTextColor = ui.textPrimary,
+                                focusedLabelColor = ui.accent,
+                                unfocusedLabelColor = ui.textSecondary,
+                                cursorColor = ui.accent
+                            )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -412,6 +403,7 @@ fun WifiLobbyScreen(
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                                     shape = RoundedCornerShape(14.dp),
+                                    colors = textFieldColors,
                                     modifier = Modifier
                                         .weight(2f)
                                         .testTag("wifi_manual_ip_input")
@@ -423,6 +415,7 @@ fun WifiLobbyScreen(
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     shape = RoundedCornerShape(14.dp),
+                                    colors = textFieldColors,
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("wifi_manual_port_input")
@@ -440,6 +433,7 @@ fun WifiLobbyScreen(
                                     containerColor = ui.accent,
                                     contentColor = ui.onAccent
                                 ),
+                                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(52.dp)
@@ -465,29 +459,54 @@ fun WifiLobbyScreen(
                 }
             }
 
-            if (state.wifiTabIsHost && state.wifiServerRunning) {
-                Button(
-                    onClick = onStartMatch,
-                    enabled = state.lobbyPlayers.size >= 2,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ui.accent,
-                        contentColor = ui.onAccent
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 14.dp)
-                        .height(54.dp)
-                        .testTag("wifi_start_match_button")
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (state.lobbyPlayers.size >= 2)
-                            "Iniciar partida (${state.lobbyPlayers.size} jugadores)"
-                        else "Esperando al menos 1 jugador...",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                    )
+            if (state.wifiTabIsHost) {
+                if (state.wifiServerRunning) {
+                    Button(
+                        onClick = onStartMatch,
+                        enabled = state.lobbyPlayers.size >= 2,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ui.accent,
+                            contentColor = ui.onAccent
+                        ),
+                        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 14.dp)
+                            .height(54.dp)
+                            .testTag("wifi_start_match_button")
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (state.lobbyPlayers.size >= 2)
+                                "Iniciar partida (${state.lobbyPlayers.size} jugadores)"
+                            else "Esperando al menos 1 jugador...",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
+                } else {
+                    Button(
+                        onClick = onStartServer,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ui.accent,
+                            contentColor = ui.onAccent
+                        ),
+                        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 14.dp)
+                            .height(54.dp)
+                            .testTag("start_wifi_server_button")
+                    ) {
+                        Icon(Icons.Rounded.Hub, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.btn_host_wifi),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
                 }
             }
         }

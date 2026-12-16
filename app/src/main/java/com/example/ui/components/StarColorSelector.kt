@@ -160,8 +160,8 @@ fun StarColorSelectorPanel(
             Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = if (playerCount == 2) "Línea de colores (1 activa)" else "Líneas de colores (2 activas)",
-                style = MaterialTheme.typography.labelMedium,
-                color = ui.accentBright
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = ui.textSecondary
             )
             Spacer(modifier = Modifier.height(8.dp))
             Row(
@@ -224,17 +224,20 @@ fun StarColorSelectorPanel(
         ) {
             Text(
                 text = "¿Qué color quieres ser?",
-                style = MaterialTheme.typography.labelMedium,
-                color = ui.accentBright
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = ui.textSecondary
             )
             if (playerCount == 2 && activeCorners.size == 2) {
                 val other = activeCorners.firstOrNull { it != myCorner }
                 if (other != null) {
                     Row(
                         modifier = Modifier
+                            .heightIn(min = 36.dp)
                             .clip(RoundedCornerShape(10.dp))
+                            .background(ui.bgCardDeep)
+                            .border(1.dp, ui.borderSubtle, RoundedCornerShape(10.dp))
                             .clickable { onSelectCorner(other) }
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                             .testTag("swap_color_side_button"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -247,8 +250,8 @@ fun StarColorSelectorPanel(
                         )
                         Text(
                             text = "Invertir",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ui.accent
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = ui.textPrimary
                         )
                     }
                 }
@@ -315,16 +318,6 @@ private fun InteractiveStarCanvas(
         val outerR = minDim * 0.46f
         val innerR = minDim * 0.265f
         val tipOrbit = minDim * 0.355f
-
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(ui.accent.copy(alpha = 0.16f), Color.Transparent),
-                center = center,
-                radius = minDim * 0.50f
-            ),
-            radius = minDim * 0.50f,
-            center = center
-        )
 
         val outerStar = buildMiniStarPath(center, outerR, innerR)
         val innerStar = buildMiniStarPath(center, outerR * 0.93f, innerR * 0.92f)
@@ -528,23 +521,15 @@ private fun AxisLineChip(
 ) {
     val ui = DamasTheme.palette
     val shape = RoundedCornerShape(14.dp)
-    val c1 = axis.primaryCorner.marblePalette().primary
-    val c2 = axis.oppositeCorner.marblePalette().primary
 
     Column(
         modifier = modifier
             .heightIn(min = 56.dp)
             .clip(shape)
-            .background(
-                if (selected) Brush.horizontalGradient(
-                    listOf(c1.copy(alpha = 0.24f), ui.accent.copy(alpha = 0.20f), c2.copy(alpha = 0.24f))
-                ) else Brush.horizontalGradient(
-                    listOf(ui.bgCardDeep, ui.bgCardDeep)
-                )
-            )
+            .background(if (selected) ui.accent else ui.bgCardDeep)
             .border(
-                width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) ui.accentBright else ui.accent.copy(alpha = 0.18f),
+                width = 1.dp,
+                color = if (selected) ui.accent else ui.borderSubtle,
                 shape = shape
             )
             .clickable(onClick = onClick)
@@ -559,14 +544,22 @@ private fun AxisLineChip(
             MarbleDot(corner = axis.primaryCorner, size = 14.dp)
             Box(
                 modifier = Modifier
-                    .width(12.dp)
+                    .width(10.dp)
                     .height(2.dp)
                     .background(
-                        Brush.horizontalGradient(listOf(c1, c2)),
+                        if (selected) ui.onAccent.copy(alpha = 0.65f) else ui.borderOutline,
                         shape = CircleShape
                     )
             )
             MarbleDot(corner = axis.oppositeCorner, size = 14.dp)
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = ui.onAccent,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
         }
         Spacer(modifier = Modifier.height(5.dp))
         Text(
@@ -574,7 +567,7 @@ private fun AxisLineChip(
             style = MaterialTheme.typography.labelSmall.copy(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
             ),
-            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (selected) ui.onAccent else ui.textSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -595,10 +588,10 @@ private fun TrianglePresetChip(
         modifier = modifier
             .heightIn(min = 56.dp)
             .clip(shape)
-            .background(if (selected) ui.accent.copy(alpha = 0.18f) else ui.bgCardDeep)
+            .background(if (selected) ui.accent else ui.bgCardDeep)
             .border(
-                width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) ui.accentBright else ui.accent.copy(alpha = 0.18f),
+                width = 1.dp,
+                color = if (selected) ui.accent else ui.borderSubtle,
                 shape = shape
             )
             .clickable(onClick = onClick)
@@ -612,8 +605,10 @@ private fun TrianglePresetChip(
         Spacer(modifier = Modifier.height(5.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            ),
+            color = if (selected) ui.onAccent else ui.textSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -629,19 +624,16 @@ private fun PlayerColorChoicePill(
     modifier: Modifier = Modifier
 ) {
     val ui = DamasTheme.palette
-    val accent = corner.marblePalette().primary
     val shape = RoundedCornerShape(14.dp)
 
     Row(
         modifier = modifier
             .heightIn(min = 48.dp)
             .clip(shape)
-            .background(
-                if (selected) accent.copy(alpha = 0.28f) else ui.bgCardDeep
-            )
+            .background(if (selected) ui.accent else ui.bgCardDeep)
             .border(
-                width = if (selected) 1.6.dp else 1.dp,
-                color = if (selected) ui.accentBright else accent.copy(alpha = 0.42f),
+                width = 1.dp,
+                color = if (selected) ui.accent else ui.borderSubtle,
                 shape = shape
             )
             .clickable(onClick = onClick)
@@ -649,19 +641,19 @@ private fun PlayerColorChoicePill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        MarbleDot(corner = corner, size = 20.dp)
+        MarbleDot(corner = corner, size = 18.dp)
         Column {
             Text(
                 text = corner.labelEs,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = if (selected) ui.onAccent else ui.textPrimary,
                 maxLines = 1
             )
             if (!occupantLabel.isNullOrBlank()) {
                 Text(
                     text = occupantLabel,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (selected) ui.accentBright else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (selected) ui.onAccent.copy(alpha = 0.85f) else ui.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -671,7 +663,7 @@ private fun PlayerColorChoicePill(
             Icon(
                 imageVector = Icons.Rounded.Check,
                 contentDescription = "Color seleccionado",
-                tint = ui.accentBright,
+                tint = ui.onAccent,
                 modifier = Modifier.size(16.dp)
             )
         }

@@ -110,7 +110,9 @@ fun BluetoothLobbyScreen(
     val seatLabels = state.lobbyPlayers.associate { it.corner to it.name }
 
     Box(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .background(ui.bgApp),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
@@ -120,7 +122,7 @@ fun BluetoothLobbyScreen(
         ) {
             ScreenTopHeader(
                 title = "Bluetooth",
-                subtitle = "Conexión directa sin internet",
+                subtitle = "Conexión directa sin internet (P2P)",
                 onBack = onBack
             )
 
@@ -135,21 +137,21 @@ fun BluetoothLobbyScreen(
                     ArtisanalPanel(contentPadding = 18.dp) {
                         Text(
                             text = "Bluetooth no disponible",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.error
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = "Este equipo no cuenta con adaptador Bluetooth. Puedes jugar Online, por Wi-Fi Local o en Mesa Local.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = ui.textSecondary
                         )
                     }
                     return@Column
                 }
 
                 if (!state.btHasPermissions) {
-                    ArtisanalPanel(highlighted = true, contentPadding = 18.dp) {
+                    ArtisanalPanel(highlighted = false, contentPadding = 18.dp) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -157,19 +159,19 @@ fun BluetoothLobbyScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Security,
                                 contentDescription = null,
-                                tint = ui.accentBright
+                                tint = ui.accent
                             )
                             Text(
                                 text = "Permisos de Bluetooth",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = ui.textPrimary
                             )
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = "Necesitamos permiso de dispositivos cercanos para descubrir y conectar teléfonos. No recopilamos tu ubicación.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = ui.textSecondary
                         )
                         Spacer(modifier = Modifier.height(14.dp))
                         Button(
@@ -181,6 +183,7 @@ fun BluetoothLobbyScreen(
                                 containerColor = ui.accent,
                                 contentColor = ui.onAccent
                             ),
+                            elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(50.dp)
@@ -196,17 +199,17 @@ fun BluetoothLobbyScreen(
                 }
 
                 if (!state.btEnabled) {
-                    ArtisanalPanel(highlighted = true, contentPadding = 18.dp) {
+                    ArtisanalPanel(highlighted = false, contentPadding = 18.dp) {
                         Text(
                             text = "Bluetooth desactivado",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = ui.textPrimary
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = "Enciende el Bluetooth para crear o unirte a una partida cercana.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = ui.textSecondary
                         )
                         Spacer(modifier = Modifier.height(14.dp))
                         Button(
@@ -218,6 +221,7 @@ fun BluetoothLobbyScreen(
                                 containerColor = ui.accent,
                                 contentColor = ui.onAccent
                             ),
+                            elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(50.dp)
@@ -236,7 +240,7 @@ fun BluetoothLobbyScreen(
 
                 SegmentedModeToggle(
                     leftLabel = "Crear sala",
-                    rightLabel = "Unirse",
+                    rightLabel = "Buscar dispositivos",
                     isLeftSelected = state.btTabIsHost,
                     onSelectLeft = { onSelectTab(true) },
                     onSelectRight = { onSelectTab(false) }
@@ -255,51 +259,44 @@ fun BluetoothLobbyScreen(
                         )
                     }
 
-                    ArtisanalPanel(highlighted = state.btHosting, contentPadding = 18.dp) {
+                    ArtisanalPanel(highlighted = false, contentPadding = 18.dp) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(42.dp)
+                                    .size(44.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        (if (state.btHosting) ui.statusSuccess else ui.accent).copy(alpha = 0.16f)
-                                    )
-                                    .border(
-                                        1.dp,
-                                        (if (state.btHosting) ui.statusSuccess else ui.accent).copy(alpha = 0.4f),
-                                        RoundedCornerShape(12.dp)
-                                    ),
+                                    .background(ui.bgCardDeep)
+                                    .border(1.dp, ui.borderSubtle, RoundedCornerShape(12.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Bluetooth,
                                     contentDescription = null,
-                                    tint = if (state.btHosting) ui.statusSuccess else ui.accentBright,
+                                    tint = if (state.btHosting) ui.statusSuccess else ui.accent,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = if (state.btHosting) "Sala Bluetooth abierta"
-                                    else "Abrir sala Bluetooth",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    else "Dispositivo anfitrión",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = ui.textPrimary
                                 )
                                 Text(
                                     text = if (state.btHosting) "Búscame como \"${state.btHostDeviceName}\""
-                                    else "Otros celulares se conectarán directamente",
+                                    else "Hasta 5 jugadores conectados por Bluetooth",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = ui.textSecondary
                                 )
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(14.dp))
-
                         if (state.btHosting) {
+                            Spacer(modifier = Modifier.height(14.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -312,7 +309,8 @@ fun BluetoothLobbyScreen(
                                         discoverableLauncher.launch(intent)
                                     },
                                     shape = RoundedCornerShape(14.dp),
-                                    border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.5f)),
+                                    border = BorderStroke(1.dp, ui.borderSubtle),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ui.textPrimary),
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(48.dp)
@@ -325,7 +323,8 @@ fun BluetoothLobbyScreen(
                                 OutlinedButton(
                                     onClick = onStopHost,
                                     shape = RoundedCornerShape(14.dp),
-                                    border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.35f)),
+                                    border = BorderStroke(1.dp, ui.borderSubtle),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ui.textPrimary),
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(48.dp)
@@ -335,26 +334,6 @@ fun BluetoothLobbyScreen(
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("Cerrar", style = MaterialTheme.typography.labelLarge)
                                 }
-                            }
-                        } else {
-                            Button(
-                                onClick = onStartHost,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = ui.accent,
-                                    contentColor = ui.onAccent
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(52.dp)
-                                    .testTag("bt_start_host_button")
-                            ) {
-                                Icon(Icons.Rounded.Bluetooth, contentDescription = null)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = stringResource(R.string.btn_host_bt),
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                                )
                             }
                         }
                     }
@@ -398,12 +377,12 @@ fun BluetoothLobbyScreen(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(20.dp),
                                     strokeWidth = 2.5.dp,
-                                    color = ui.accentBright
+                                    color = ui.accent
                                 )
                                 Text(
                                     text = "Conectado. Esperando al anfitrión...",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color = ui.textPrimary,
                                     modifier = Modifier.weight(1f)
                                 )
                                 GameModeBadgePill(
@@ -422,6 +401,7 @@ fun BluetoothLobbyScreen(
                                 containerColor = ui.accent,
                                 contentColor = ui.onAccent
                             ),
+                            elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(52.dp)
@@ -468,29 +448,54 @@ fun BluetoothLobbyScreen(
                 }
             }
 
-            if (state.btTabIsHost && state.btHosting) {
-                Button(
-                    onClick = onStartMatch,
-                    enabled = state.lobbyPlayers.size >= 2,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ui.accent,
-                        contentColor = ui.onAccent
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 14.dp)
-                        .height(54.dp)
-                        .testTag("bt_start_match_button")
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (state.lobbyPlayers.size >= 2)
-                            "Iniciar partida (${state.lobbyPlayers.size} jugadores)"
-                        else "Esperando al menos 1 jugador...",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                    )
+            if (state.btSupported && state.btHasPermissions && state.btEnabled && state.btTabIsHost) {
+                if (state.btHosting) {
+                    Button(
+                        onClick = onStartMatch,
+                        enabled = state.lobbyPlayers.size >= 2,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ui.accent,
+                            contentColor = ui.onAccent
+                        ),
+                        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 14.dp)
+                            .height(54.dp)
+                            .testTag("bt_start_match_button")
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (state.lobbyPlayers.size >= 2)
+                                "Iniciar partida (${state.lobbyPlayers.size} jugadores)"
+                            else "Esperando al menos 1 jugador...",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
+                } else {
+                    Button(
+                        onClick = onStartHost,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ui.accent,
+                            contentColor = ui.onAccent
+                        ),
+                        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 14.dp)
+                            .height(54.dp)
+                            .testTag("bt_start_host_button")
+                    ) {
+                        Icon(Icons.Rounded.Bluetooth, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Crear sala Bluetooth aquí",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
                 }
             }
         }
@@ -509,8 +514,8 @@ private fun BluetoothDeviceListCard(
     ArtisanalPanel(contentPadding = 16.dp) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = ui.textPrimary
         )
         Spacer(modifier = Modifier.height(10.dp))
         if (devices.isEmpty()) {
@@ -518,7 +523,7 @@ private fun BluetoothDeviceListCard(
                 Text(
                     text = emptyHint,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = ui.textSecondary
                 )
             }
         } else {
@@ -530,7 +535,7 @@ private fun BluetoothDeviceListCard(
                             .fillMaxWidth()
                             .clip(shape)
                             .background(ui.bgCardDeep)
-                            .border(1.dp, ui.accent.copy(alpha = 0.25f), shape)
+                            .border(1.dp, ui.borderSubtle, shape)
                             .clickable(enabled = enabled) { onSelect(device) }
                             .testTag("bt_device_${device.address}")
                             .padding(14.dp),
@@ -539,25 +544,25 @@ private fun BluetoothDeviceListCard(
                         Icon(
                             imageVector = Icons.Rounded.Devices,
                             contentDescription = null,
-                            tint = ui.accentBright
+                            tint = ui.accent
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = device.name,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = ui.textPrimary
                             )
                             Text(
                                 text = device.address,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = ui.textSecondary
                             )
                         }
                         Text(
                             text = "Conectar",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = ui.accentBright
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = ui.accent
                         )
                     }
                 }

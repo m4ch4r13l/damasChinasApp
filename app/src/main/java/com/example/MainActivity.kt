@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
@@ -26,19 +27,24 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.online.OnlineTurnWorkScheduler
 import com.example.online.RoomNotificationHelper
 import com.example.ui.components.AppUpdateDialog
+import com.example.ui.components.AppearanceCustomizerModal
+import com.example.ui.components.AppearanceModalTab
 import com.example.ui.components.EasterEggOverlay
 import com.example.ui.components.FloatingStatusBanner
 import com.example.ui.components.RoomChatBottomSheet
 import com.example.ui.components.RulesDialog
 import com.example.ui.components.tabletopBackdrop
+import com.example.ui.screens.AppearanceScreen
 import com.example.ui.screens.BluetoothLobbyScreen
 import com.example.ui.screens.GameScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LocalSetupScreen
 import com.example.ui.screens.OnlineFeatureHost
 import com.example.ui.screens.ProfileCustomizationDialog
+import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.WifiLobbyScreen
 import com.example.ui.theme.DamasChinasTheme
+import com.example.ui.theme.toUiPalette
 import com.example.viewmodel.AppScreen
 import com.example.viewmodel.DamasViewModel
 import com.example.viewmodel.SessionMode
@@ -61,7 +67,20 @@ class MainActivity : ComponentActivity() {
         setContent {
             DamasChinasApp(
                 pendingOnlineRoomCode = pendingOnlineRoomCode,
-                onConsumePendingOnlineRoomCode = { pendingOnlineRoomCode = null }
+                onConsumePendingOnlineRoomCode = { pendingOnlineRoomCode = null },
+                onLightThemeChanged = { isLight ->
+                    if (isLight) {
+                        enableEdgeToEdge(
+                            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+                            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                        )
+                    } else {
+                        enableEdgeToEdge(
+                            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+                            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+                        )
+                    }
+                }
             )
         }
     }
@@ -96,7 +115,8 @@ class MainActivity : ComponentActivity() {
 fun DamasChinasApp(
     viewModel: DamasViewModel = viewModel(),
     pendingOnlineRoomCode: String? = null,
-    onConsumePendingOnlineRoomCode: () -> Unit = {}
+    onConsumePendingOnlineRoomCode: () -> Unit = {},
+    onLightThemeChanged: (Boolean) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
@@ -106,17 +126,28 @@ fun DamasChinasApp(
         }
     }
 
+    LaunchedEffect(state.uiTheme) {
+        onLightThemeChanged(state.uiTheme.toUiPalette().isLight)
+    }
+
     DamasChinasTheme(uiTheme = state.uiTheme) {
+        val isDockScreen = state.screen == AppScreen.HOME ||
+            state.screen == AppScreen.APPEARANCE ||
+            state.screen == AppScreen.PROFILE
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = MaterialTheme.colorScheme.background,
-            contentWindowInsets = WindowInsets.safeDrawing
+            contentWindowInsets = if (isDockScreen) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing
         ) { innerPadding ->
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .tabletopBackdrop()
-                    .padding(innerPadding)
+                    .then(
+                        if (isDockScreen) Modifier
+                        else Modifier
+                            .tabletopBackdrop()
+                            .padding(innerPadding)
+                    )
             ) {
                 when (state.screen) {
                     AppScreen.HOME -> HomeScreen(
@@ -124,15 +155,52 @@ fun DamasChinasApp(
                         playerAvatar = state.playerAvatar,
                         uiTheme = state.uiTheme,
                         boardTheme = state.boardTheme,
-                        pieceStyle = state.pieceStyle,
-                        cpuDifficulty = state.cpuDifficulty,
-                        onPlayerNameChange = viewModel::updatePlayerName,
-                        onOpenProfile = { viewModel.setShowProfileDialog(true) },
+                        trophiesCount = state.trophiesCount,
+                        onOpenProfile = viewModel::openProfile,
+                        onOpenAppearance = viewModel::openAppearance,
+                        onOpenRulesOrNotifications = { viewModel.setShowRules(true) },
                         onOpenOnlineMultiplayer = viewModel::openOnlineCloud,
+                        onOpenLocalGame = { viewModel.openLocalSetup() },
                         onOpenWifiMultiplayer = viewModel::openWifiLobby,
-                        onOpenBluetoothMultiplayer = viewModel::openBluetoothLobby,
-                        onOpenLocalGame = viewModel::openLocalSetup,
-                        onOpenRules = { viewModel.setShowRules(true) }
+                        onOpenBluetoothMultiplayer = viewModel::openBluetoothLobby
+                    )
+
+                    AppScreen.APPEARANCE -> AppearanceScreen(
+                        selectedUiTheme = state.uiTheme,
+                        selectedBoardTheme = state.boardTheme,
+                        selectedPieceStyle = state.pieceStyle,
+                        onSelectUiTheme = viewModel::selectUiTheme,
+                        onSelectBoardTheme = viewModel::selectBoardTheme,
+                        onSelectPieceStyle = viewModel::selectPieceStyle,
+                        onOpenHome = viewModel::navigateHome,
+                        onOpenProfile = viewModel::openProfile
+                    )
+
+                    AppScreen.PROFILE -> ProfileScreen(
+                        playerName = state.playerName,
+                        selectedAvatar = state.playerAvatar,
+                        selectedCpuDifficulty = state.cpuDifficulty,
+                        animationsEnabled = state.animationsEnabled,
+                        selectedAnimationSpeed = state.animationSpeed,
+                        soundEnabled = state.soundEnabled,
+                        soundVolume = state.soundVolume,
+                        vibrationEnabled = state.vibrationEnabled,
+                        updateCheckInProgress = state.updateCheckInProgress,
+                        updateStatusMessage = state.updateStatusMessage,
+                        onPlayerNameChange = viewModel::updatePlayerName,
+                        onSelectAvatar = viewModel::selectAvatar,
+                        onSelectCpuDifficulty = viewModel::selectCpuDifficulty,
+                        onAnimationsEnabledChange = viewModel::setAnimationsEnabled,
+                        onSelectAnimationSpeed = viewModel::selectAnimationSpeed,
+                        onSoundEnabledChange = viewModel::setSoundEnabled,
+                        onSoundVolumeChange = viewModel::setSoundVolume,
+                        onPreviewSound = viewModel::playVolumePreviewSound,
+                        onVibrationEnabledChange = viewModel::setVibrationEnabled,
+                        onCheckForUpdates = { viewModel.checkForAppUpdates(manual = true) },
+                        onOpenRules = { viewModel.setShowRules(true) },
+                        onUnlockEasterEgg = { viewModel.setShowEasterEgg(true) },
+                        onOpenHome = viewModel::navigateHome,
+                        onOpenAppearance = viewModel::openAppearance
                     )
 
                     AppScreen.ONLINE_CLOUD -> OnlineFeatureHost(
@@ -320,7 +388,9 @@ fun DamasChinasApp(
             FloatingStatusBanner(
                 banner = state.banner,
                 onDismiss = viewModel::dismissBanner,
-                modifier = Modifier.align(Alignment.TopCenter)
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .then(if (isDockScreen) Modifier.statusBarsPadding() else Modifier)
             )
         }
     }
@@ -354,6 +424,19 @@ fun DamasChinasApp(
             onCheckForUpdates = { viewModel.checkForAppUpdates(manual = true) },
             onUnlockEasterEgg = { viewModel.setShowEasterEgg(true) },
             onDismiss = { viewModel.setShowProfileDialog(false) }
+        )
+    }
+
+    if (state.showAppearanceModal) {
+        AppearanceCustomizerModal(
+            selectedUiTheme = state.uiTheme,
+            selectedBoardTheme = state.boardTheme,
+            selectedPieceStyle = state.pieceStyle,
+            onSelectUiTheme = viewModel::selectUiTheme,
+            onSelectBoardTheme = viewModel::selectBoardTheme,
+            onSelectPieceStyle = viewModel::selectPieceStyle,
+            onDismiss = { viewModel.setShowAppearanceModal(false) },
+            initialTab = AppearanceModalTab.UI_THEME
         )
     }
 

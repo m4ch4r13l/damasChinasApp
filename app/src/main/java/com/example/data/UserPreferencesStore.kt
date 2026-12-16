@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.game.AnimationSpeed
@@ -38,6 +39,8 @@ class UserPreferencesStore(private val context: Context) {
         val ANIMATION_SPEED = stringPreferencesKey("animation_speed")
         val SOUND_ENABLED = booleanPreferencesKey("sound_enabled")
         val SOUND_VOLUME = floatPreferencesKey("sound_volume")
+        val VIBRATION_ENABLED = booleanPreferencesKey("vibration_enabled")
+        val TROPHIES_COUNT = intPreferencesKey("trophies_count")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.damasDataStore.data
@@ -51,15 +54,17 @@ class UserPreferencesStore(private val context: Context) {
         .map { prefs ->
             UserPreferences(
                 playerName = prefs[Keys.PLAYER_NAME].orEmpty(),
-                avatarId = PlayerAvatar.fromId(prefs[Keys.AVATAR_ID]).id,
+                avatarId = PlayerAvatar.fromId(prefs[Keys.AVATAR_ID] ?: PlayerAvatar.MOON.id).id,
                 uiThemeName = AppUiTheme.fromWire(prefs[Keys.UI_THEME]).wireValue,
-                boardThemeName = BoardVisualTheme.fromName(prefs[Keys.BOARD_THEME]).name,
+                boardThemeName = BoardVisualTheme.fromName(prefs[Keys.BOARD_THEME] ?: BoardVisualTheme.GALAXY.name).name,
                 pieceStyleName = PieceStyle.fromWire(prefs[Keys.PIECE_STYLE]).wireValue,
                 cpuDifficultyName = CpuDifficulty.fromWire(prefs[Keys.CPU_DIFFICULTY]).wireValue,
                 animationsEnabled = prefs[Keys.ANIMATIONS_ENABLED] ?: true,
                 animationSpeedName = AnimationSpeed.fromWire(prefs[Keys.ANIMATION_SPEED]).wireValue,
                 soundEnabled = prefs[Keys.SOUND_ENABLED] ?: true,
-                soundVolume = (prefs[Keys.SOUND_VOLUME] ?: 0.80f).coerceIn(0f, 1f)
+                soundVolume = (prefs[Keys.SOUND_VOLUME] ?: 0.80f).coerceIn(0f, 1f),
+                vibrationEnabled = prefs[Keys.VIBRATION_ENABLED] ?: true,
+                trophiesCount = (prefs[Keys.TROPHIES_COUNT] ?: 7).coerceAtLeast(0)
             )
         }
 
@@ -75,6 +80,8 @@ class UserPreferencesStore(private val context: Context) {
             mutable[Keys.ANIMATION_SPEED] = AnimationSpeed.fromWire(prefs.animationSpeedName).wireValue
             mutable[Keys.SOUND_ENABLED] = prefs.soundEnabled
             mutable[Keys.SOUND_VOLUME] = prefs.clampedVolume
+            mutable[Keys.VIBRATION_ENABLED] = prefs.vibrationEnabled
+            mutable[Keys.TROPHIES_COUNT] = prefs.trophiesCount.coerceAtLeast(0)
         }
     }
 
@@ -116,5 +123,16 @@ class UserPreferencesStore(private val context: Context) {
 
     suspend fun saveSoundVolume(volume: Float) {
         context.damasDataStore.edit { it[Keys.SOUND_VOLUME] = volume.coerceIn(0f, 1f) }
+    }
+
+    suspend fun saveVibrationEnabled(enabled: Boolean) {
+        context.damasDataStore.edit { it[Keys.VIBRATION_ENABLED] = enabled }
+    }
+
+    suspend fun incrementTrophies() {
+        context.damasDataStore.edit { mutable ->
+            val current = mutable[Keys.TROPHIES_COUNT] ?: 7
+            mutable[Keys.TROPHIES_COUNT] = current + 1
+        }
     }
 }

@@ -5,6 +5,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -15,11 +16,13 @@ import androidx.compose.ui.unit.dp
 import com.example.game.AppUiTheme
 
 /**
- * Semantic UI palette tokens (Compose equivalent of CSS theme variables) driving all
- * backgrounds, cards, borders, accents, active buttons, and modal surfaces across the app.
+ * Unified Flat Design semantic UI palette tokens (zero gradients, zero neon glows).
+ * Changing AppUiTheme dynamically re-colors every surface, border, button, icon,
+ * segmented control, and slider across the entire application.
  */
 @Immutable
 data class AppUiPalette(
+    val isLight: Boolean = false,
     val bgApp: Color,
     val bgGlow: Color,
     val bgCardTop: Color,
@@ -45,178 +48,263 @@ data class AppUiPalette(
     val swatchBorder: Color,
     val swatchAccent: Color
 ) {
-    fun toColorScheme(): ColorScheme = darkColorScheme(
-        primary = accent,
-        onPrimary = onAccent,
-        primaryContainer = bgCardElevated,
-        onPrimaryContainer = accentBright,
-        secondary = accentSecondary,
-        onSecondary = onAccent,
-        secondaryContainer = bgCardBottom,
-        onSecondaryContainer = textPrimary,
-        tertiary = statusSuccess,
-        onTertiary = onAccent,
-        background = bgApp,
-        onBackground = textPrimary,
-        surface = bgCardBottom,
-        onSurface = textPrimary,
-        surfaceVariant = bgCardDeep,
-        onSurfaceVariant = textSecondary,
-        surfaceContainerLowest = bgApp,
-        surfaceContainerLow = bgCardDeep,
-        surfaceContainer = bgCardBottom,
-        surfaceContainerHigh = bgCardElevated,
-        outline = borderOutline,
-        outlineVariant = borderSubtle,
-        error = statusError,
-        onError = onAccent
-    )
+    val textMuted: Color
+        get() = textSecondary.copy(alpha = 0.55f)
+
+    fun toColorScheme(): ColorScheme = if (isLight) {
+        lightColorScheme(
+            primary = accent,
+            onPrimary = onAccent,
+            primaryContainer = bgCardElevated,
+            onPrimaryContainer = accent,
+            secondary = accentSecondary,
+            onSecondary = onAccent,
+            secondaryContainer = bgCardBottom,
+            onSecondaryContainer = textPrimary,
+            tertiary = statusSuccess,
+            onTertiary = Color.White,
+            background = bgApp,
+            onBackground = textPrimary,
+            surface = bgCardBottom,
+            onSurface = textPrimary,
+            surfaceVariant = bgCardDeep,
+            onSurfaceVariant = textSecondary,
+            surfaceContainerLowest = bgApp,
+            surfaceContainerLow = bgCardDeep,
+            surfaceContainer = bgCardBottom,
+            surfaceContainerHigh = bgCardElevated,
+            outline = borderOutline,
+            outlineVariant = borderSubtle,
+            error = statusError,
+            onError = Color.White
+        )
+    } else {
+        darkColorScheme(
+            primary = accent,
+            onPrimary = onAccent,
+            primaryContainer = bgCardElevated,
+            onPrimaryContainer = accentBright,
+            secondary = accentSecondary,
+            onSecondary = onAccent,
+            secondaryContainer = bgCardBottom,
+            onSecondaryContainer = textPrimary,
+            tertiary = statusSuccess,
+            onTertiary = Color.White,
+            background = bgApp,
+            onBackground = textPrimary,
+            surface = bgCardBottom,
+            onSurface = textPrimary,
+            surfaceVariant = bgCardDeep,
+            onSurfaceVariant = textSecondary,
+            surfaceContainerLowest = bgApp,
+            surfaceContainerLow = bgCardDeep,
+            surfaceContainer = bgCardBottom,
+            surfaceContainerHigh = bgCardElevated,
+            outline = borderOutline,
+            outlineVariant = borderSubtle,
+            error = statusError,
+            onError = Color.White
+        )
+    }
 }
 
-val ClassicGoldUiPalette = AppUiPalette(
-    bgApp = EspressoDark,
-    bgGlow = TabletopCenterGlow,
-    bgCardTop = PanelTopHighlight,
-    bgCardBottom = PanelBottomDeep,
-    bgCardDeep = Color(0xFF18100B),
-    bgCardElevated = WarmOakContainer,
-    bgHighlightTop = Color(0xFF3E291D),
-    bgHighlightBottom = Color(0xFF201510),
-    bgBannerInfo = Color(0xFF2E2018),
-    bgBannerError = Color(0xFF471F1D),
-    accent = BrassGold,
-    accentBright = BrassGoldBright,
-    accentMuted = BrassGoldMuted,
-    accentSecondary = CopperAccent,
-    onAccent = EspressoDark,
-    textPrimary = CreamInk,
-    textSecondary = MutedSand,
-    borderOutline = OutlineWood,
-    borderSubtle = Color(0xFF3E2D23),
-    statusSuccess = SageEmerald,
-    statusError = ErrorCrimson,
-    swatchBg = Color(0xFF1D1410),
-    swatchBorder = BrassGoldBright,
-    swatchAccent = BrassGold
-)
-
-val RoyalNavyUiPalette = AppUiPalette(
-    bgApp = Color(0xFF0B1120),
-    bgGlow = Color(0xFF172747),
-    bgCardTop = Color(0xFF1D2C4A),
-    bgCardBottom = Color(0xFF10192D),
-    bgCardDeep = Color(0xFF0E1626),
-    bgCardElevated = Color(0xFF233559),
-    bgHighlightTop = Color(0xFF263B63),
-    bgHighlightBottom = Color(0xFF131E36),
-    bgBannerInfo = Color(0xFF192B49),
-    bgBannerError = Color(0xFF421D28),
-    accent = Color(0xFF7DD3FC),
-    accentBright = Color(0xFFE0F2FE),
-    accentMuted = Color(0xFF5A8FB8),
-    accentSecondary = Color(0xFFCBD5E1),
-    onAccent = Color(0xFF07111F),
-    textPrimary = Color(0xFFF1F5F9),
-    textSecondary = Color(0xFF9FB2CA),
-    borderOutline = Color(0xFF334E73),
-    borderSubtle = Color(0xFF243654),
-    statusSuccess = Color(0xFF5EEAD4),
-    statusError = Color(0xFFFF8089),
-    swatchBg = Color(0xFF0B1120),
-    swatchBorder = Color(0xFFBAE6FD),
-    swatchAccent = Color(0xFF7DD3FC)
-)
-
-val ForestEmeraldUiPalette = AppUiPalette(
-    bgApp = Color(0xFF0A1612),
-    bgGlow = Color(0xFF153127),
-    bgCardTop = Color(0xFF1A382D),
-    bgCardBottom = Color(0xFF0E2019),
-    bgCardDeep = Color(0xFF0C1B15),
-    bgCardElevated = Color(0xFF204538),
-    bgHighlightTop = Color(0xFF244D3E),
-    bgHighlightBottom = Color(0xFF12271F),
-    bgBannerInfo = Color(0xFF17362A),
-    bgBannerError = Color(0xFF431E20),
-    accent = Color(0xFF6EE7B7),
-    accentBright = Color(0xFFE8D89C),
-    accentMuted = Color(0xFF4EA682),
-    accentSecondary = Color(0xFFD9C789),
-    onAccent = Color(0xFF07140F),
-    textPrimary = Color(0xFFECFDF5),
-    textSecondary = Color(0xFF9AC0B2),
-    borderOutline = Color(0xFF2F5B4A),
-    borderSubtle = Color(0xFF214235),
-    statusSuccess = Color(0xFF6EE7B7),
-    statusError = Color(0xFFFF867C),
-    swatchBg = Color(0xFF0A1612),
-    swatchBorder = Color(0xFFE8D89C),
-    swatchAccent = Color(0xFF6EE7B7)
-)
-
-val VelvetRoseUiPalette = AppUiPalette(
-    bgApp = Color(0xFF1B0E18),
-    bgGlow = Color(0xFF361930),
-    bgCardTop = Color(0xFF3C1E35),
-    bgCardBottom = Color(0xFF22111F),
-    bgCardDeep = Color(0xFF1E0F1B),
-    bgCardElevated = Color(0xFF4A2541),
-    bgHighlightTop = Color(0xFF512847),
-    bgHighlightBottom = Color(0xFF291425),
-    bgBannerInfo = Color(0xFF3A1D33),
-    bgBannerError = Color(0xFF4F1C2A),
-    accent = Color(0xFFE8A2B6),
-    accentBright = Color(0xFFFBCFE8),
-    accentMuted = Color(0xFFA86F83),
-    accentSecondary = Color(0xFFE2B4A4),
-    onAccent = Color(0xFF220C1A),
-    textPrimary = Color(0xFFFDF2F8),
-    textSecondary = Color(0xFFD0A9BE),
-    borderOutline = Color(0xFF693B5C),
-    borderSubtle = Color(0xFF4B2942),
-    statusSuccess = Color(0xFF7CE8B9),
-    statusError = Color(0xFFFF8698),
-    swatchBg = Color(0xFF1B0E18),
-    swatchBorder = Color(0xFFFBCFE8),
-    swatchAccent = Color(0xFFE8A2B6)
-)
-
+/**
+ * Flat Design "Obsidiana Neón" — solid obsidian #0B0A10, solid card #161421,
+ * 1px solid #262238 border, flat vibrant purple #7C3AED, flat cyan #06B6D4.
+ */
 val ObsidianNeonUiPalette = AppUiPalette(
-    bgApp = Color(0xFF09090B),
-    bgGlow = Color(0xFF1D1330),
-    bgCardTop = Color(0xFF202029),
-    bgCardBottom = Color(0xFF121217),
-    bgCardDeep = Color(0xFF0E0E13),
-    bgCardElevated = Color(0xFF282834),
-    bgHighlightTop = Color(0xFF2B1E45),
-    bgHighlightBottom = Color(0xFF14141D),
-    bgBannerInfo = Color(0xFF1E1B33),
-    bgBannerError = Color(0xFF451724),
-    accent = Color(0xFFA855F7),
-    accentBright = Color(0xFF22D3EE),
-    accentMuted = Color(0xFF7E3DC9),
+    isLight = false,
+    bgApp = Color(0xFF0B0A10),
+    bgGlow = Color(0xFF0B0A10),
+    bgCardTop = Color(0xFF161421),
+    bgCardBottom = Color(0xFF161421),
+    bgCardDeep = Color(0xFF1F1C2E),
+    bgCardElevated = Color(0xFF1D1A2B),
+    bgHighlightTop = Color(0xFF1A1728),
+    bgHighlightBottom = Color(0xFF1A1728),
+    bgBannerInfo = Color(0xFF1D1A2B),
+    bgBannerError = Color(0xFF331822),
+    accent = Color(0xFF7C3AED),
+    accentBright = Color(0xFF9D6BFF),
+    accentMuted = Color(0xFF5B21B6),
+    accentSecondary = Color(0xFF06B6D4),
+    onAccent = Color(0xFFFFFFFF),
+    textPrimary = Color(0xFFFFFFFF),
+    textSecondary = Color(0xFF9490A8),
+    borderOutline = Color(0xFF342F4C),
+    borderSubtle = Color(0xFF262238),
+    statusSuccess = Color(0xFF10B981),
+    statusError = Color(0xFFEF4444),
+    swatchBg = Color(0xFF161421),
+    swatchBorder = Color(0xFF06B6D4),
+    swatchAccent = Color(0xFF7C3AED)
+)
+
+/**
+ * Flat Design "Madera Clásica" — solid dark walnut with solid warm amber & terracotta.
+ */
+val ClassicGoldUiPalette = AppUiPalette(
+    isLight = false,
+    bgApp = Color(0xFF110D0A),
+    bgGlow = Color(0xFF110D0A),
+    bgCardTop = Color(0xFF1C1612),
+    bgCardBottom = Color(0xFF1C1612),
+    bgCardDeep = Color(0xFF271F19),
+    bgCardElevated = Color(0xFF241C16),
+    bgHighlightTop = Color(0xFF231B15),
+    bgHighlightBottom = Color(0xFF231B15),
+    bgBannerInfo = Color(0xFF261D17),
+    bgBannerError = Color(0xFF3B1B19),
+    accent = Color(0xFFD9943B),
+    accentBright = Color(0xFFEBB463),
+    accentMuted = Color(0xFF9E6A26),
     accentSecondary = Color(0xFF38BDF8),
-    onAccent = Color(0xFF09090B),
-    textPrimary = Color(0xFFFAFAFA),
-    textSecondary = Color(0xFFA6A6B8),
-    borderOutline = Color(0xFF433863),
-    borderSubtle = Color(0xFF2A2A38),
-    statusSuccess = Color(0xFF34D399),
-    statusError = Color(0xFFFB7185),
-    swatchBg = Color(0xFF09090B),
+    onAccent = Color(0xFF140D07),
+    textPrimary = Color(0xFFF9F4EE),
+    textSecondary = Color(0xFFB0A092),
+    borderOutline = Color(0xFF42342A),
+    borderSubtle = Color(0xFF31261E),
+    statusSuccess = Color(0xFF10B981),
+    statusError = Color(0xFFEF4444),
+    swatchBg = Color(0xFF1C1612),
+    swatchBorder = Color(0xFFEBB463),
+    swatchAccent = Color(0xFFD9943B)
+)
+
+/**
+ * Flat Design "Azul Real" — solid midnight slate with solid cobalt blue & cyan.
+ */
+val RoyalNavyUiPalette = AppUiPalette(
+    isLight = false,
+    bgApp = Color(0xFF090E18),
+    bgGlow = Color(0xFF090E18),
+    bgCardTop = Color(0xFF121A2B),
+    bgCardBottom = Color(0xFF121A2B),
+    bgCardDeep = Color(0xFF1A253C),
+    bgCardElevated = Color(0xFF172236),
+    bgHighlightTop = Color(0xFF162034),
+    bgHighlightBottom = Color(0xFF162034),
+    bgBannerInfo = Color(0xFF17233A),
+    bgBannerError = Color(0xFF381924),
+    accent = Color(0xFF3B82F6),
+    accentBright = Color(0xFF60A5FA),
+    accentMuted = Color(0xFF1D4ED8),
+    accentSecondary = Color(0xFF06B6D4),
+    onAccent = Color(0xFFFFFFFF),
+    textPrimary = Color(0xFFF8FAFC),
+    textSecondary = Color(0xFF94A3B8),
+    borderOutline = Color(0xFF2D3F5E),
+    borderSubtle = Color(0xFF212E47),
+    statusSuccess = Color(0xFF10B981),
+    statusError = Color(0xFFEF4444),
+    swatchBg = Color(0xFF121A2B),
+    swatchBorder = Color(0xFF06B6D4),
+    swatchAccent = Color(0xFF3B82F6)
+)
+
+/**
+ * Flat Design "Esmeralda" — solid deep forest slate with solid emerald & teal.
+ */
+val ForestEmeraldUiPalette = AppUiPalette(
+    isLight = false,
+    bgApp = Color(0xFF08120F),
+    bgGlow = Color(0xFF08120F),
+    bgCardTop = Color(0xFF11201B),
+    bgCardBottom = Color(0xFF11201B),
+    bgCardDeep = Color(0xFF192E27),
+    bgCardElevated = Color(0xFF162A23),
+    bgHighlightTop = Color(0xFF152721),
+    bgHighlightBottom = Color(0xFF152721),
+    bgBannerInfo = Color(0xFF152922),
+    bgBannerError = Color(0xFF381A1C),
+    accent = Color(0xFF10B981),
+    accentBright = Color(0xFF34D399),
+    accentMuted = Color(0xFF047857),
+    accentSecondary = Color(0xFF06B6D4),
+    onAccent = Color(0xFF04140E),
+    textPrimary = Color(0xFFF0FDF8),
+    textSecondary = Color(0xFF8FB5A8),
+    borderOutline = Color(0xFF274A3E),
+    borderSubtle = Color(0xFF1D382F),
+    statusSuccess = Color(0xFF22C55E),
+    statusError = Color(0xFFEF4444),
+    swatchBg = Color(0xFF11201B),
+    swatchBorder = Color(0xFF06B6D4),
+    swatchAccent = Color(0xFF10B981)
+)
+
+/**
+ * Flat Design "Rosa Terciopelo" — solid matte plum with solid rose & cyan accents.
+ */
+val VelvetRoseUiPalette = AppUiPalette(
+    isLight = false,
+    bgApp = Color(0xFF140B12),
+    bgGlow = Color(0xFF140B12),
+    bgCardTop = Color(0xFF21141E),
+    bgCardBottom = Color(0xFF21141E),
+    bgCardDeep = Color(0xFF2E1C2A),
+    bgCardElevated = Color(0xFF291926),
+    bgHighlightTop = Color(0xFF281825),
+    bgHighlightBottom = Color(0xFF281825),
+    bgBannerInfo = Color(0xFF2B1A27),
+    bgBannerError = Color(0xFF3E1824),
+    accent = Color(0xFFEC4899),
+    accentBright = Color(0xFFF472B6),
+    accentMuted = Color(0xFFBE185D),
+    accentSecondary = Color(0xFF22D3EE),
+    onAccent = Color(0xFFFFFFFF),
+    textPrimary = Color(0xFFFDF2F8),
+    textSecondary = Color(0xFFC29EB5),
+    borderOutline = Color(0xFF4F3047),
+    borderSubtle = Color(0xFF382233),
+    statusSuccess = Color(0xFF10B981),
+    statusError = Color(0xFFEF4444),
+    swatchBg = Color(0xFF21141E),
     swatchBorder = Color(0xFF22D3EE),
-    swatchAccent = Color(0xFFA855F7)
+    swatchAccent = Color(0xFFEC4899)
+)
+
+/**
+ * Flat Design "Claro Minimal" — crisp daylight flat surfaces with solid violet & teal accents.
+ */
+val LightMinimalUiPalette = AppUiPalette(
+    isLight = true,
+    bgApp = Color(0xFFF4F5F8),
+    bgGlow = Color(0xFFF4F5F8),
+    bgCardTop = Color(0xFFFFFFFF),
+    bgCardBottom = Color(0xFFFFFFFF),
+    bgCardDeep = Color(0xFFECEEF4),
+    bgCardElevated = Color(0xFFE6E8F0),
+    bgHighlightTop = Color(0xFFF5F3FF),
+    bgHighlightBottom = Color(0xFFF5F3FF),
+    bgBannerInfo = Color(0xFFEDE9FE),
+    bgBannerError = Color(0xFFFEE2E2),
+    accent = Color(0xFF6D28D9),
+    accentBright = Color(0xFF7C3AED),
+    accentMuted = Color(0xFF5B21B6),
+    accentSecondary = Color(0xFF0891B2),
+    onAccent = Color(0xFFFFFFFF),
+    textPrimary = Color(0xFF11131C),
+    textSecondary = Color(0xFF5D6275),
+    borderOutline = Color(0xFFD0D4E0),
+    borderSubtle = Color(0xFFE1E4EE),
+    statusSuccess = Color(0xFF059669),
+    statusError = Color(0xFFDC2626),
+    swatchBg = Color(0xFFFFFFFF),
+    swatchBorder = Color(0xFF0891B2),
+    swatchAccent = Color(0xFF6D28D9)
 )
 
 fun AppUiTheme.toUiPalette(): AppUiPalette = when (this) {
+    AppUiTheme.OBSIDIAN_NEON -> ObsidianNeonUiPalette
     AppUiTheme.CLASSIC_GOLD -> ClassicGoldUiPalette
     AppUiTheme.ROYAL_NAVY -> RoyalNavyUiPalette
     AppUiTheme.FOREST_EMERALD -> ForestEmeraldUiPalette
     AppUiTheme.VELVET_ROSE -> VelvetRoseUiPalette
-    AppUiTheme.OBSIDIAN_NEON -> ObsidianNeonUiPalette
+    AppUiTheme.LIGHT_MINIMAL -> LightMinimalUiPalette
 }
 
-val LocalAppUiPalette = staticCompositionLocalOf { ClassicGoldUiPalette }
+val LocalAppUiPalette = staticCompositionLocalOf { ObsidianNeonUiPalette }
 
 object DamasTheme {
     val palette: AppUiPalette
@@ -234,7 +322,7 @@ val ArtisanalShapes = Shapes(
 
 @Composable
 fun DamasChinasTheme(
-    uiTheme: AppUiTheme = AppUiTheme.CLASSIC_GOLD,
+    uiTheme: AppUiTheme = AppUiTheme.OBSIDIAN_NEON,
     content: @Composable () -> Unit
 ) {
     val palette = uiTheme.toUiPalette()

@@ -50,6 +50,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -65,7 +66,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -108,6 +108,7 @@ import com.example.online.onGoogleSignInClicked
 import com.example.online.signOutFromGoogle
 import com.example.ui.components.ArtisanalPanel
 import com.example.ui.components.BoardVisualTheme
+import com.example.ui.components.BrassRuleDivider
 import com.example.ui.components.FloatingStatusBanner
 import com.example.ui.components.GameModeBadgePill
 import com.example.ui.components.GameModeSelectorCard
@@ -283,8 +284,8 @@ private fun OnlineAuthScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 ArtisanalPanel(
-                    highlighted = true,
-                    cornerRadius = 24.dp,
+                    highlighted = false,
+                    cornerRadius = 22.dp,
                     contentPadding = 24.dp
                 ) {
                     Column(
@@ -296,18 +297,14 @@ private fun OnlineAuthScreen(
                             modifier = Modifier
                                 .size(68.dp)
                                 .clip(CircleShape)
-                                .background(
-                                    Brush.radialGradient(
-                                        listOf(ui.accentBright.copy(alpha = 0.25f), ui.bgCardDeep)
-                                    )
-                                )
-                                .border(1.5.dp, ui.accent.copy(alpha = 0.6f), CircleShape),
+                                .background(ui.bgCardDeep)
+                                .border(1.dp, ui.borderSubtle, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Public,
                                 contentDescription = null,
-                                tint = ui.accentBright,
+                                tint = ui.accent,
                                 modifier = Modifier.size(34.dp)
                             )
                         }
@@ -970,11 +967,11 @@ private fun OnlineLobbyScreen(
         ) {
             ScreenTopHeader(
                 title = "Jugar Online",
-                subtitle = userDisplayName,
+                subtitle = preferredPlayerName,
                 onBack = onBack,
                 trailing = {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
@@ -988,25 +985,28 @@ private fun OnlineLobbyScreen(
                             PlayerAvatarBadge(
                                 avatar = playerAvatar,
                                 size = 38.dp,
-                                ringColor = ui.accentBright
+                                ringColor = ui.accent
                             )
                         }
-                        Surface(
-                            shape = CircleShape,
-                            color = ui.bgCardElevated,
-                            border = BorderStroke(1.dp, ui.accent.copy(alpha = 0.35f)),
-                            modifier = Modifier.size(44.dp)
+                        IconButton(
+                            onClick = onSignOut,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("online_sign_out_button")
                         ) {
-                            IconButton(
-                                onClick = onSignOut,
+                            Box(
                                 modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("online_sign_out_button")
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(ui.bgCardBottom)
+                                    .border(1.dp, ui.borderSubtle, CircleShape),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.Logout,
                                     contentDescription = "Cerrar sesión de Google",
-                                    tint = ui.accent
+                                    tint = ui.textSecondary,
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                         }
@@ -1511,16 +1511,10 @@ private fun OnlineLobbyScreen(
                                                 .weight(1f)
                                                 .heightIn(min = 48.dp)
                                                 .clip(shape)
-                                                .background(
-                                                    brush = if (selected) {
-                                                        Brush.horizontalGradient(listOf(ui.accentBright, ui.accent))
-                                                    } else {
-                                                        Brush.horizontalGradient(listOf(ui.bgCardDeep, ui.bgCardDeep))
-                                                    }
-                                                )
+                                                .background(if (selected) ui.accent else ui.bgCardDeep)
                                                 .border(
                                                     width = 1.dp,
-                                                    color = if (selected) ui.accentBright else ui.accent.copy(alpha = 0.25f),
+                                                    color = if (selected) ui.accent else ui.borderSubtle,
                                                     shape = shape
                                                 )
                                                 .clickable { onSelectMaxPlayers(count) }
@@ -1530,7 +1524,7 @@ private fun OnlineLobbyScreen(
                                             Text(
                                                 text = "$count",
                                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                                color = if (selected) ui.onAccent else MaterialTheme.colorScheme.onSurface
+                                                color = if (selected) ui.onAccent else ui.textPrimary
                                             )
                                         }
                                     }
@@ -1626,6 +1620,17 @@ private fun OnlineLobbyScreen(
                                     },
                                     singleLine = true,
                                     shape = RoundedCornerShape(14.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = ui.accent,
+                                        unfocusedBorderColor = ui.borderSubtle,
+                                        focusedContainerColor = ui.bgCardDeep,
+                                        unfocusedContainerColor = ui.bgCardDeep,
+                                        focusedTextColor = ui.textPrimary,
+                                        unfocusedTextColor = ui.textPrimary,
+                                        focusedLabelColor = ui.accent,
+                                        unfocusedLabelColor = ui.textSecondary,
+                                        cursorColor = ui.accent
+                                    ),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("online_join_code_input")
@@ -1639,6 +1644,7 @@ private fun OnlineLobbyScreen(
                                         containerColor = ui.accent,
                                         contentColor = ui.onAccent
                                     ),
+                                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(52.dp)
@@ -1745,13 +1751,13 @@ private fun MyOnlineRoomsCard(
             Icon(
                 imageVector = Icons.Rounded.AccountCircle,
                 contentDescription = null,
-                tint = ui.accentBright,
+                tint = ui.accent,
                 modifier = Modifier.size(20.dp)
             )
             Text(
                 text = "Tus partidas online",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = ui.textPrimary
             )
         }
 
@@ -1766,12 +1772,12 @@ private fun MyOnlineRoomsCard(
                     CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 2.dp,
-                        color = ui.accentBright
+                        color = ui.accent
                     )
                     Text(
                         text = "Cargando salas...",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = ui.textSecondary
                     )
                 }
             }
@@ -1788,11 +1794,14 @@ private fun MyOnlineRoomsCard(
                     Text(
                         text = "Sin partidas activas. Crea una sala o entra con un código.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = ui.textSecondary
                     )
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        activeOrRecent.forEach { room ->
+                    Column {
+                        activeOrRecent.forEachIndexed { index, room ->
+                            if (index > 0) {
+                                BrassRuleDivider()
+                            }
                             OnlineRoomListItem(
                                 room = room,
                                 currentUserId = currentUserId,
@@ -1832,21 +1841,13 @@ private fun OnlineRoomListItem(
     val onlineOthers = room.onlineOtherCount(currentUserId, presenceNowMs)
     val showPresenceMeta = room.parsedStatus != OnlineRoomStatus.FINISHED && room.memberUids.size > 1
     val highlightTurn = hostRoomReady || (room.parsedStatus == OnlineRoomStatus.PLAYING && room.currentTurnUid == currentUserId)
-    val shape = RoundedCornerShape(14.dp)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(ui.bgCardDeep)
-            .border(
-                width = if (highlightTurn) 1.5.dp else 1.dp,
-                color = if (highlightTurn) ui.statusSuccess else ui.accent.copy(alpha = 0.24f),
-                shape = shape
-            )
             .clickable(onClick = onClick)
             .testTag("my_online_room_${room.roomCode}")
-            .padding(12.dp),
+            .padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (myPlayer != null) {
@@ -1860,8 +1861,9 @@ private fun OnlineRoomListItem(
             ) {
                 Text(
                     text = "Sala ${room.roomCode}",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = ui.textPrimary,
+                    maxLines = 1
                 )
                 GameModeBadgePill(
                     gameMode = room.parsedGameMode,
@@ -1875,52 +1877,54 @@ private fun OnlineRoomListItem(
                     Icon(
                         imageVector = if (room.isPublic) Icons.Rounded.Public else Icons.Rounded.Lock,
                         contentDescription = if (room.isPublic) "Sala pública" else "Sala privada",
-                        tint = if (room.isPublic) ui.statusSuccess else ui.accent.copy(alpha = 0.78f),
+                        tint = if (room.isPublic) ui.statusSuccess else ui.accent,
                         modifier = Modifier.size(13.dp)
                     )
                 }
+            }
+            Spacer(modifier = Modifier.height(2.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = room.parsedPlayers.joinToString(" · ") { it.name },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ui.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
                 if (showPresenceMeta) {
                     val hasOnline = onlineOthers > 0
-                    val dotColor = if (hasOnline) ui.statusSuccess else ui.textSecondary.copy(alpha = 0.65f)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(dotColor)
-                        )
-                        Text(
-                            text = if (hasOnline) "$onlineOthers en línea" else "Sin conexión",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                            color = if (hasOnline) ui.statusSuccess else ui.textSecondary,
-                            maxLines = 1
-                        )
-                    }
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(if (hasOnline) ui.statusSuccess else ui.textMuted)
+                    )
+                    Text(
+                        text = if (hasOnline) "$onlineOthers en línea" else "Sin conexión",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                        color = if (hasOnline) ui.statusSuccess else ui.textMuted,
+                        maxLines = 1
+                    )
                 }
             }
-            Text(
-                text = room.parsedPlayers.joinToString(" · ") { it.name },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
+        Spacer(modifier = Modifier.width(6.dp))
         Surface(
             shape = RoundedCornerShape(10.dp),
-            color = if (highlightTurn) ui.statusSuccess.copy(alpha = 0.18f) else ui.bgCardElevated,
+            color = if (highlightTurn) ui.statusSuccess else ui.bgCardDeep,
             border = BorderStroke(
                 1.dp,
-                if (highlightTurn) ui.statusSuccess.copy(alpha = 0.5f) else ui.accent.copy(alpha = 0.25f)
+                if (highlightTurn) ui.statusSuccess else ui.borderSubtle
             )
         ) {
             Text(
                 text = statusBadge,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (highlightTurn) ui.statusSuccess else ui.accent,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = if (highlightTurn) Color(0xFF041C11) else ui.textSecondary,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
             )
         }
@@ -1928,13 +1932,13 @@ private fun OnlineRoomListItem(
             IconButton(
                 onClick = onDelete,
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(48.dp)
                     .testTag("delete_online_room_${room.roomCode}")
             ) {
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,
                     contentDescription = "Eliminar sala ${room.roomCode}",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = ui.textSecondary,
                     modifier = Modifier.size(19.dp)
                 )
             }
