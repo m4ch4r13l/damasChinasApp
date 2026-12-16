@@ -1,5 +1,5 @@
 {
-  "version": "1.3.0",
+  "version": "1.4.0",
   "apkUrl": "https://raw.githubusercontent.com/m4ch4r13l/damasChinasApp/main/DamasChinas.apk",
-  "notas": "Nuevo modo Relámpago (Blitz) con reloj global elegible de 10, 20 o 30 segundos (+5s por salto hacia tu meta) en Local, Wi-Fi, Bluetooth y Online; historial de poderes y lanzamientos arcanos en el chat de la sala; barra superior rediseñada con bandera de rendición siempre visible; y botón para capturar y compartir el tablero como imagen."
+  "notas": "Rediseño visual completo Flat Design (cero degradados ni brillos) en Home, Jugar Online, Mesa Local, Wi-Fi Local, Bluetooth y nuevas pantallas dedicadas de Apariencia y Perfil con barra flotante inferior; tipografía unificada Plus Jakarta Sans; colores dinámicos multi-tema (Obsidiana Neón, Claro Minimal y más); lobbies de Wi-Fi y Bluetooth unificados; y filtros de Salas Públicas optimizados."
 }
