@@ -1,5 +1,5 @@
 {
-  "version": "1.4.0",
+  "version": "1.5.0",
   "apkUrl": "https://raw.githubusercontent.com/m4ch4r13l/damasChinasApp/main/DamasChinas.apk",
-  "notas": "Rediseño visual completo Flat Design (cero degradados ni brillos) en Home, Jugar Online, Mesa Local, Wi-Fi Local, Bluetooth y nuevas pantallas dedicadas de Apariencia y Perfil con barra flotante inferior; tipografía unificada Plus Jakarta Sans; colores dinámicos multi-tema (Obsidiana Neón, Claro Minimal y más); lobbies de Wi-Fi y Bluetooth unificados; y filtros de Salas Públicas optimizados."
+  "notas": "Nuevo Modo Repetición paso a paso (estilo Chess.com) para revisar partidas finalizadas online y locales sin lecturas extra; trofeos reales sincronizados en la nube (iniciando en 0 y sumando +1 por victoria); sincronización de Claro Minimal y vibración en Firestore; listas online optimizadas con límite de 10 y botón de refrescar; borrado en cascada por lotes de mensajes al eliminar salas; y limpieza silenciosa automática de salas vencidas compatible con el plan gratuito de Firebase."
 }
