@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Damas Chinas</string>
+    <string name="app_name">Damas Arcanas</string>
     <string name="subtitle_home">Online · Wi-Fi Local · Bluetooth · CPU</string>
     <string name="mode_online_title">Sala Online</string>
     <string name="mode_online_desc">Juega por código en vivo</string>

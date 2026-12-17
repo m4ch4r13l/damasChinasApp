@@ -37,7 +37,7 @@ fun RulesDialog(onDismiss: () -> Unit) {
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Text(
-                text = "Cómo jugar Damas Chinas",
+                text = "Cómo jugar Damas Arcanas",
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )

@@ -1,6 +1,6 @@
 {
-  "name": "Damas Chinas",
-  "description": "Juego de Damas Chinas multijugador por Bluetooth, servidor local Wi-Fi en el celular y modo local.",
+  "name": "Damas Arcanas",
+  "description": "Juego de Damas Arcanas multijugador online, por Bluetooth, servidor local Wi-Fi y modo local.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

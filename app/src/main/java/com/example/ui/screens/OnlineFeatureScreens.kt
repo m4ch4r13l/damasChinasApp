@@ -1179,7 +1179,7 @@ private fun OnlineLobbyScreen(
                                 Button(
                                     onClick = {
                                         val kind = if (waitingRoom.isPublic) "sala pública" else "sala privada"
-                                        val shareText = "¡Únete a mi $kind de Damas Chinas online! Código: ${waitingRoom.roomCode}"
+                                        val shareText = "¡Únete a mi $kind de Damas Arcanas online! Código: ${waitingRoom.roomCode}"
                                         val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                             type = "text/plain"
                                             putExtra(Intent.EXTRA_TEXT, shareText)

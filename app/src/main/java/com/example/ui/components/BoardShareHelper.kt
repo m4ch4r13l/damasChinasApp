@@ -71,9 +71,9 @@ object BoardShareHelper {
                         GameMode.BLITZ -> "Relámpago ${game.blitz?.initialClockSeconds ?: 20}s"
                     }
                     val summaryText = if (game.winner != null) {
-                        "¡${game.winner.name} ganó en Damas Chinas ($modeText · ${game.moveCount} jugadas)!"
+                        "¡${game.winner.name} ganó en Damas Arcanas ($modeText · ${game.moveCount} jugadas)!"
                     } else {
-                        "Mi partida de Damas Chinas · Modo $modeText · Jugada #${game.moveCount}"
+                        "Mi partida de Damas Arcanas · Modo $modeText · Jugada #${game.moveCount}"
                     }
                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                         type = "image/png"
@@ -81,7 +81,7 @@ object BoardShareHelper {
                         putExtra(Intent.EXTRA_TEXT, summaryText)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
-                    val chooser = Intent.createChooser(shareIntent, "Compartir tablero de Damas Chinas").apply {
+                    val chooser = Intent.createChooser(shareIntent, "Compartir tablero de Damas Arcanas").apply {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
                     context.startActivity(chooser)

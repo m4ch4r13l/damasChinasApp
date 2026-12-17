@@ -444,7 +444,7 @@ fun ProfileScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = secretHintMessage ?: "Damas Chinas v${BuildConfig.VERSION_NAME}",
+                        text = secretHintMessage ?: "Damas Arcanas v${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (secretHintMessage != null) ui.accent else ui.textSecondary,
                         modifier = Modifier
